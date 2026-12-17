@@ -6,6 +6,7 @@ class AuthService {
   AuthService._internal();
 
   final GoogleSignIn _googleSignIn = GoogleSignIn(
+    serverClientId: '245238910358-gmphmbct41e4h3r7ar17pc6p5bcss328.apps.googleusercontent.com',
     scopes: [
       'email',
       'profile',
