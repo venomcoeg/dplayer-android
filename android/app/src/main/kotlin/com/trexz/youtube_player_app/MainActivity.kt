@@ -15,13 +15,18 @@ class MainActivity : FlutterActivity() {
     private val PIP_CHANNEL = "com.trexz.dplayer/pip"
     private val SYSTEM_CHANNEL = "com.trexz.dplayer/system"
 
+    private var pipChannel: MethodChannel? = null
+    private var isPipAllowed = false
+    private var isInPipMode = false
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        MethodChannel(
+        pipChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             PIP_CHANNEL
-        ).setMethodCallHandler { call, result ->
+        )
+        pipChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
                 "enterPip" -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -33,6 +38,12 @@ class MainActivity : FlutterActivity() {
                     } else {
                         result.error("UNSUPPORTED", "PiP requires Android 8+", null)
                     }
+                }
+                // Flutter tells Android whether auto-PiP (Home button) is
+                // wanted, i.e. whether a video is currently loaded.
+                "setPipAllowed" -> {
+                    isPipAllowed = call.argument<Boolean>("allowed") ?: false
+                    result.success(true)
                 }
                 else -> result.notImplemented()
             }
@@ -77,8 +88,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        // Auto-enter PiP saat user tekan home
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        // Auto-enter PiP saat user tekan home, hanya jika ada video aktif.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isPipAllowed && !isInPipMode) {
             val params = PictureInPictureParams.Builder()
                 .setAspectRatio(Rational(16, 9))
                 .build()
@@ -91,5 +102,9 @@ class MainActivity : FlutterActivity() {
         newConfig: Configuration
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipMode = isInPictureInPictureMode
+        // Beri tahu Flutter agar hanya pemutar video yang ditampilkan dan
+        // playback tidak dijeda selama mode PiP.
+        pipChannel?.invokeMethod("pipModeChanged", isInPictureInPictureMode)
     }
 }

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'screens/home_screen.dart';
 import 'screens/profile_screen.dart';
 import 'services/auth_service.dart';
+import 'services/pip_service.dart';
 import 'services/video_session.dart';
 import 'theme/app_theme.dart';
 import 'widgets/player_overlay.dart';
@@ -50,6 +51,7 @@ class MainScreen extends StatefulWidget {
 class _MainScreenState extends State<MainScreen> {
   int _idx = 0;
   final _session = VideoSession.instance;
+  final _pip = PipService.instance;
 
   static const _screens = [
     HomeScreen(),
@@ -60,11 +62,13 @@ class _MainScreenState extends State<MainScreen> {
   void initState() {
     super.initState();
     _session.addListener(_refresh);
+    _pip.isInPip.addListener(_refresh);
   }
 
   @override
   void dispose() {
     _session.removeListener(_refresh);
+    _pip.isInPip.removeListener(_refresh);
     _session.close();
     super.dispose();
   }
@@ -75,7 +79,10 @@ class _MainScreenState extends State<MainScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final inPip = _pip.isInPip.value;
     final expanded = _session.isActive && _session.expanded;
+    // In PiP only the video is visible: no header, no navigation.
+    final hideChrome = expanded || inPip;
 
     return PopScope(
       canPop: !_session.isActive,
@@ -91,7 +98,11 @@ class _MainScreenState extends State<MainScreen> {
         body: Stack(
           children: [
             Positioned.fill(
-              child: IndexedStack(index: _idx, children: _screens),
+              // Keep the lists alive but out of the PiP window.
+              child: Offstage(
+                offstage: inPip,
+                child: IndexedStack(index: _idx, children: _screens),
+              ),
             ),
             const Positioned.fill(child: PlayerOverlay()),
             Positioned(
@@ -99,9 +110,9 @@ class _MainScreenState extends State<MainScreen> {
               right: 0,
               bottom: 0,
               child: IgnorePointer(
-                ignoring: expanded,
+                ignoring: hideChrome,
                 child: AnimatedSlide(
-                  offset: expanded ? const Offset(0, 1) : Offset.zero,
+                  offset: hideChrome ? const Offset(0, 1) : Offset.zero,
                   duration: const Duration(milliseconds: 220),
                   curve: Curves.easeOutCubic,
                   child: _GlassNavBar(

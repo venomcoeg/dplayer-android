@@ -7,6 +7,7 @@ import 'package:youtube_player_flutter/youtube_player_flutter.dart';
 
 import '../models/video_model.dart';
 import '../services/auth_service.dart';
+import '../services/pip_service.dart';
 import '../services/video_session.dart';
 import '../services/youtube_service.dart';
 import '../theme/app_theme.dart';
@@ -25,11 +26,12 @@ class PlayerOverlay extends StatefulWidget {
   State<PlayerOverlay> createState() => _PlayerOverlayState();
 }
 
-class _PlayerOverlayState extends State<PlayerOverlay> {
-  static const _pip = MethodChannel('com.trexz.dplayer/pip');
+class _PlayerOverlayState extends State<PlayerOverlay>
+    with WidgetsBindingObserver {
   static const _system = MethodChannel('com.trexz.dplayer/system');
 
   final _session = VideoSession.instance;
+  final _pipService = PipService.instance;
   final _ytService = YouTubeService();
   final _auth = AuthService();
 
@@ -64,18 +66,37 @@ class _PlayerOverlayState extends State<PlayerOverlay> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _session.addListener(_onSession);
+    _pipService.isInPip.addListener(_onPipChanged);
+    _pipService.setAllowed(_session.isActive);
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _hudTimer?.cancel();
     _session.removeListener(_onSession);
+    _pipService.isInPip.removeListener(_onPipChanged);
     super.dispose();
+  }
+
+  /// In PiP only the video is shown; the rest of the GUI is hidden.
+  void _onPipChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Never pause the video when the app is inactive/paused because the
+    // activity may be visible inside the PiP window. Outside PiP the app
+    // also keeps playing in background (background play), so there is
+    // nothing to pause here either.
   }
 
   void _onSession() {
     if (!mounted) return;
+    _pipService.setAllowed(_session.isActive);
     setState(() {});
     final video = _session.video;
     if (video != null && _session.expanded && video.id != _relatedFor) {
@@ -139,11 +160,8 @@ class _PlayerOverlayState extends State<PlayerOverlay> {
   }
 
   Future<void> _enterPip() async {
-    try {
-      await _pip.invokeMethod('enterPip');
-    } catch (_) {
-      _snack('PiP tidak didukung perangkat ini');
-    }
+    final ok = await _pipService.enterPip();
+    if (!ok) _snack('PiP tidak didukung perangkat ini');
   }
 
   void _share(VideoModel video) {
@@ -287,7 +305,9 @@ class _PlayerOverlayState extends State<PlayerOverlay> {
   Widget build(BuildContext context) {
     if (!_session.isActive) return const SizedBox.shrink();
 
+    final pip = _pipService.isInPip.value;
     final expanded = _session.expanded;
+    final showFullPlayer = expanded || pip;
     final controller = _session.controller!;
     final video = _session.video!;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
@@ -297,8 +317,9 @@ class _PlayerOverlayState extends State<PlayerOverlay> {
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         _playerWidth = width;
-        final topInset = MediaQuery.paddingOf(context).top;
-        final playerHeight = width * 9 / 16;
+        final topInset = pip ? 0.0 : MediaQuery.paddingOf(context).top;
+        // In PiP the player fills the whole (16:9) PiP window.
+        final playerHeight = pip ? constraints.maxHeight : width * 9 / 16;
         const miniWidth = 148.0;
         const miniHeight = miniWidth * 9 / 16;
         final miniBottom = navSpace + 8;
@@ -308,9 +329,9 @@ class _PlayerOverlayState extends State<PlayerOverlay> {
             // Solid backdrop: on the full player only the video matters.
             Positioned.fill(
               child: IgnorePointer(
-                ignoring: !expanded,
+                ignoring: !showFullPlayer,
                 child: AnimatedOpacity(
-                  opacity: expanded ? 1 : 0,
+                  opacity: showFullPlayer ? 1 : 0,
                   duration: const Duration(milliseconds: 220),
                   child: const ColoredBox(color: AppTheme.background),
                 ),
@@ -324,9 +345,9 @@ class _PlayerOverlayState extends State<PlayerOverlay> {
               right: 0,
               bottom: 0,
               child: IgnorePointer(
-                ignoring: !expanded,
+                ignoring: !(expanded && !pip),
                 child: Offstage(
-                  offstage: !expanded,
+                  offstage: !(expanded && !pip),
                   child: _buildDetails(video),
                 ),
               ),
@@ -338,9 +359,9 @@ class _PlayerOverlayState extends State<PlayerOverlay> {
               right: 8,
               bottom: miniBottom,
               child: IgnorePointer(
-                ignoring: expanded,
+                ignoring: expanded || pip,
                 child: Offstage(
-                  offstage: expanded,
+                  offstage: expanded || pip,
                   child: _buildMiniBar(video, controller, miniHeight),
                 ),
               ),
@@ -358,33 +379,39 @@ class _PlayerOverlayState extends State<PlayerOverlay> {
                 curve: Curves.easeOutCubic,
                 height: playerHeight,
                 transformAlignment: Alignment.topLeft,
-                transform: Matrix4.identity()
-                  ..translateByDouble(
-                    expanded ? 0.0 : 8.0,
-                    expanded
-                        ? 0.0
-                        : constraints.maxHeight -
-                            miniBottom -
-                            miniHeight -
-                            topInset,
-                    0,
-                    1,
-                  )
-                  ..scaleByDouble(
-                    expanded ? 1.0 : miniWidth / width,
-                    expanded ? 1.0 : miniWidth / width,
-                    1,
-                    1,
-                  ),
+                transform: expanded || pip
+                    ? Matrix4.identity()
+                    : (Matrix4.identity()
+                        ..translateByDouble(
+                          8.0,
+                          constraints.maxHeight -
+                              miniBottom -
+                              miniHeight -
+                              topInset,
+                          0,
+                          1,
+                        )
+                        ..scaleByDouble(
+                          miniWidth / width,
+                          miniWidth / width,
+                          1,
+                          1,
+                        )),
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(expanded ? 0 : 20),
-                  child: _buildPlayer(controller, expanded),
+                  borderRadius: BorderRadius.circular(
+                    expanded || pip ? 0 : 20,
+                  ),
+                  child: _buildPlayer(
+                    controller,
+                    expanded: expanded && !pip,
+                    mini: !expanded && !pip,
+                  ),
                 ),
               ),
             ),
 
             // Back button over the video (top-left, Vanced style).
-            if (expanded)
+            if (expanded && !pip)
               Positioned(
                 top: topInset + 2,
                 left: 2,
@@ -404,7 +431,7 @@ class _PlayerOverlayState extends State<PlayerOverlay> {
               ),
 
             // Volume / brightness / seek feedback.
-            if (_hudIcon != null)
+            if (_hudIcon != null && !pip)
               Positioned.fill(
                 child: IgnorePointer(
                   child: Center(
@@ -440,7 +467,11 @@ class _PlayerOverlayState extends State<PlayerOverlay> {
     );
   }
 
-  Widget _buildPlayer(YoutubePlayerController controller, bool expanded) {
+  Widget _buildPlayer(
+    YoutubePlayerController controller, {
+    required bool expanded,
+    required bool mini,
+  }) {
     return GestureDetector(
       onDoubleTapDown: expanded
           ? (details) => _doubleTapPosition = details.localPosition
@@ -456,9 +487,8 @@ class _PlayerOverlayState extends State<PlayerOverlay> {
         autoFullScreen: true,
         enableFullScreenOnVerticalDrag: false,
         backgroundColor: Colors.black,
-        builder: expanded
-            ? null
-            : (context, player, ctrl) => Stack(
+        builder: mini
+            ? (context, player, ctrl) => Stack(
                 fit: StackFit.expand,
                 children: [
                   player,
@@ -467,7 +497,8 @@ class _PlayerOverlayState extends State<PlayerOverlay> {
                     onTap: _session.expand,
                   ),
                 ],
-              ),
+              )
+            : null,
       ),
     );
   }
