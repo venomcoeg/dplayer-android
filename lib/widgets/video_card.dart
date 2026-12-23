@@ -1,8 +1,11 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shimmer/shimmer.dart';
 import 'package:timeago/timeago.dart' as timeago;
+
 import '../models/video_model.dart';
+import '../theme/app_theme.dart';
+import 'glass.dart';
 
 class VideoCard extends StatelessWidget {
   final VideoModel video;
@@ -14,12 +17,11 @@ class VideoCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: onTap,
-      child: Container(
+      child: GlassPanel(
         margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: const Color(0xFF1A1A1A),
-          borderRadius: BorderRadius.circular(16),
-        ),
+        radius: 16,
+        padding: EdgeInsets.zero,
+        gradient: AppTheme.cardGradient,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -32,70 +34,82 @@ class VideoCard extends StatelessWidget {
   }
 
   Widget _buildThumbnail() {
-    return Stack(
-      children: [
-        ClipRRect(
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-          child: CachedNetworkImage(
+    return AspectRatio(
+      aspectRatio: 16 / 9,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          CachedNetworkImage(
             imageUrl: video.thumbnail,
-            width: double.infinity,
-            height: 200,
             fit: BoxFit.cover,
             placeholder: (ctx, url) => Shimmer.fromColors(
-              baseColor: const Color(0xFF2A2A2A),
-              highlightColor: const Color(0xFF3A3A3A),
-              child: Container(
-                height: 200,
-                color: const Color(0xFF2A2A2A),
-              ),
+              baseColor: const Color(0xFF151515),
+              highlightColor: const Color(0xFF232323),
+              child: Container(color: const Color(0xFF151515)),
             ),
             errorWidget: (ctx, url, err) => Container(
-              height: 200,
-              color: const Color(0xFF2A2A2A),
-              child: const Icon(Icons.broken_image, color: Colors.grey),
-            ),
-          ),
-        ),
-        Positioned(
-          bottom: 8,
-          right: 8,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.8),
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: Text(
-              video.duration,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
+              color: AppTheme.glassWhite,
+              child: const Icon(
+                Icons.broken_image,
+                color: AppTheme.textTertiary,
               ),
             ),
           ),
-        ),
-        Positioned.fill(
-          child: ClipRRect(
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-            child: Center(
-              child: Container(
-                width: 52,
-                height: 52,
+          // Thin wash so the duration stays readable on bright thumbnails.
+          const Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 56,
+            child: IgnorePointer(
+              child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.5),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.play_arrow_rounded,
-                  color: Colors.white,
-                  size: 36,
+                  gradient: LinearGradient(
+                    begin: Alignment.bottomCenter,
+                    end: Alignment.topCenter,
+                    colors: [Color(0x99000000), Color(0x00000000)],
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-      ],
+          Positioned(
+            bottom: 8,
+            right: 8,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+              decoration: BoxDecoration(
+                color: const Color(0x99000000),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                video.duration,
+                style: const TextStyle(
+                  color: AppTheme.textPrimary,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+          Center(
+            child: Container(
+              width: 46,
+              height: 46,
+              decoration: BoxDecoration(
+                color: const Color(0x4D000000),
+                shape: BoxShape.circle,
+                border: Border.all(color: AppTheme.glassBorderStrong, width: 0.8),
+              ),
+              child: const Icon(
+                Icons.play_arrow_rounded,
+                color: Colors.white,
+                size: 30,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -111,11 +125,17 @@ class VideoCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           CircleAvatar(
-            radius: 18,
-            backgroundColor: const Color(0xFFFF0000),
+            radius: 16,
+            backgroundColor: AppTheme.accent,
             child: Text(
-              video.channelName.isNotEmpty ? video.channelName[0].toUpperCase() : 'Y',
-              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+              video.channelName.isNotEmpty
+                  ? video.channelName[0].toUpperCase()
+                  : 'Y',
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+                fontSize: 13,
+              ),
             ),
           ),
           const SizedBox(width: 10),
@@ -128,19 +148,21 @@ class VideoCard extends StatelessWidget {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
+                    color: AppTheme.textPrimary,
+                    fontSize: 13.5,
                     fontWeight: FontWeight.w600,
-                    height: 1.4,
+                    height: 1.35,
                   ),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   '${video.channelName} • ${video.viewCount}'
                   '${published != null ? ' • ${timeago.format(published)}' : ''}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    color: Color(0xFFAAAAAA),
-                    fontSize: 12,
+                    color: AppTheme.textSecondary,
+                    fontSize: 11.5,
                   ),
                 ),
               ],

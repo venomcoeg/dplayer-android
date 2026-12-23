@@ -1,22 +1,26 @@
 package com.trexz.youtube_player_app
 
 import android.app.PictureInPictureParams
+import android.content.Context
 import android.content.res.Configuration
+import android.media.AudioManager
 import android.os.Build
 import android.util.Rational
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import kotlin.math.roundToInt
 
 class MainActivity : FlutterActivity() {
-    private val CHANNEL = "com.trexz.dplayer/pip"
+    private val PIP_CHANNEL = "com.trexz.dplayer/pip"
+    private val SYSTEM_CHANNEL = "com.trexz.dplayer/system"
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
-            CHANNEL
+            PIP_CHANNEL
         ).setMethodCallHandler { call, result ->
             when (call.method) {
                 "enterPip" -> {
@@ -29,6 +33,42 @@ class MainActivity : FlutterActivity() {
                     } else {
                         result.error("UNSUPPORTED", "PiP requires Android 8+", null)
                     }
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        // Volume / brightness gestures of the player.
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            SYSTEM_CHANNEL
+        ).setMethodCallHandler { call, result ->
+            val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            when (call.method) {
+                "setVolume" -> {
+                    val level = (call.argument<Number>("volume") ?: 50).toInt()
+                    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                    audio.setStreamVolume(
+                        AudioManager.STREAM_MUSIC,
+                        (level.coerceIn(0, 100) / 100.0 * max).roundToInt(),
+                        0
+                    )
+                    result.success(true)
+                }
+                "getVolume" -> {
+                    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                    val current = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    result.success(if (max > 0) current * 100.0 / max else 0.0)
+                }
+                "setBrightness" -> {
+                    val value = (call.argument<Number>("brightness") ?: 1.0).toDouble()
+                    val attributes = window.attributes
+                    attributes.screenBrightness = value.coerceIn(0.01, 1.0).toFloat()
+                    window.attributes = attributes
+                    result.success(true)
+                }
+                "getBrightness" -> {
+                    result.success(window.attributes.screenBrightness.toDouble())
                 }
                 else -> result.notImplemented()
             }

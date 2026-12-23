@@ -1,9 +1,12 @@
 import 'package:material_ui/material_ui.dart';
+
+import '../models/video_model.dart';
 import '../services/auth_service.dart';
 import '../services/history_service.dart';
-import '../models/video_model.dart';
+import '../services/video_session.dart';
+import '../theme/app_theme.dart';
+import '../widgets/glass.dart';
 import '../widgets/video_card.dart';
-import 'player_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -27,6 +30,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Future<void> _loadHistory() async {
     setState(() => _loading = true);
     final list = await _history.getHistory();
+    if (!mounted) return;
     setState(() {
       _historyList = list;
       _loading = false;
@@ -35,12 +39,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _signIn() async {
     final account = await _auth.signIn();
-    if (account != null) setState(() {});
+    if (account != null && mounted) setState(() {});
   }
 
   Future<void> _signOut() async {
     await _auth.signOut();
-    setState(() {});
+    if (mounted) setState(() {});
   }
 
   @override
@@ -48,9 +52,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final user = _auth.currentUser;
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0F0F0F),
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0F0F0F),
         title: Row(
           children: [
             Image.asset('assets/logo.png', width: 28, height: 28),
@@ -59,27 +62,34 @@ class _ProfileScreenState extends State<ProfileScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('dPlayer', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                Text('By Dadung Kawuk', style: TextStyle(fontSize: 10, color: Color(0xFF888888))),
+                Text(
+                  'dPlayer',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                ),
+                Text(
+                  'By Dadung Kawuk',
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
               ],
             ),
           ],
         ),
       ),
       body: SingleChildScrollView(
+        padding: const EdgeInsets.only(bottom: 96),
         child: Column(
           children: [
-            // Profile card
-            Container(
+            GlassPanel(
               margin: const EdgeInsets.all(16),
+              radius: 16,
+              blur: 14,
               padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: const Color(0xFF1A1A1A),
-                borderRadius: BorderRadius.circular(16),
-              ),
+              gradient: AppTheme.cardGradient,
               child: user == null ? _buildSignInCard() : _buildUserCard(user),
             ),
-
             if (user != null) ...[
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -87,7 +97,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   children: [
                     const Text(
                       'Riwayat Tonton',
-                      style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                        color: AppTheme.textPrimary,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     const Spacer(),
                     if (_historyList.isNotEmpty)
@@ -96,7 +110,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           await _history.clearHistory();
                           _loadHistory();
                         },
-                        child: const Text('Hapus Semua', style: TextStyle(color: Color(0xFFFF0000))),
+                        child: const Text(
+                          'Hapus Semua',
+                          style: TextStyle(color: AppTheme.accent, fontSize: 12),
+                        ),
                       ),
                   ],
                 ),
@@ -104,21 +121,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
               if (_loading)
                 const Padding(
                   padding: EdgeInsets.all(32),
-                  child: CircularProgressIndicator(color: Color(0xFFFF0000)),
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: AppTheme.accent,
+                  ),
                 )
               else if (_historyList.isEmpty)
                 const Padding(
                   padding: EdgeInsets.all(32),
-                  child: Text('Belum ada riwayat tonton', style: TextStyle(color: Colors.grey)),
+                  child: Text(
+                    'Belum ada riwayat tonton',
+                    style: TextStyle(color: AppTheme.textTertiary),
+                  ),
                 )
               else
-                ...(_historyList.map((v) => VideoCard(
-                  video: v,
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => PlayerScreen(video: v)),
+                ..._historyList.map(
+                  (v) => VideoCard(
+                    video: v,
+                    onTap: () => VideoSession.instance.open(v),
                   ),
-                ))),
+                ),
             ],
           ],
         ),
@@ -129,12 +151,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget _buildSignInCard() {
     return Column(
       children: [
-        const Icon(Icons.account_circle_rounded, color: Color(0xFF444444), size: 72),
+        const Icon(
+          Icons.account_circle_rounded,
+          color: AppTheme.textTertiary,
+          size: 72,
+        ),
         const SizedBox(height: 16),
         const Text(
           'Login untuk menyimpan history\ndan like/subscribe channel',
           textAlign: TextAlign.center,
-          style: TextStyle(color: Color(0xFFAAAAAA), fontSize: 14),
+          style: TextStyle(color: AppTheme.textSecondary, fontSize: 14),
         ),
         const SizedBox(height: 20),
         SizedBox(
@@ -144,10 +170,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
             icon: const Icon(Icons.login_rounded),
             label: const Text('Login dengan Google'),
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFFF0000),
+              backgroundColor: AppTheme.accent,
               foregroundColor: Colors.white,
+              elevation: 0,
               padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(24),
+              ),
             ),
           ),
         ),
@@ -160,11 +189,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
       children: [
         CircleAvatar(
           radius: 32,
-          backgroundImage: user.photoUrl != null ? NetworkImage(user.photoUrl!) : null,
-          backgroundColor: const Color(0xFFFF0000),
+          backgroundImage:
+              user.photoUrl != null ? NetworkImage(user.photoUrl!) : null,
+          backgroundColor: AppTheme.accent,
           child: user.photoUrl == null
-              ? Text(user.displayName?[0] ?? 'U',
-                  style: const TextStyle(color: Colors.white, fontSize: 24))
+              ? Text(
+                  user.displayName?[0] ?? 'U',
+                  style: const TextStyle(color: Colors.white, fontSize: 24),
+                )
               : null,
         ),
         const SizedBox(width: 16),
@@ -174,17 +206,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
             children: [
               Text(
                 user.displayName ?? 'Pengguna',
-                style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                style: const TextStyle(
+                  color: AppTheme.textPrimary,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
               Text(
                 user.email ?? '',
-                style: const TextStyle(color: Color(0xFFAAAAAA), fontSize: 13),
+                style: const TextStyle(
+                  color: AppTheme.textSecondary,
+                  fontSize: 13,
+                ),
               ),
             ],
           ),
         ),
         IconButton(
-          icon: const Icon(Icons.logout_rounded, color: Color(0xFF888888)),
+          icon: const Icon(Icons.logout_rounded, color: AppTheme.textTertiary),
           onPressed: _signOut,
           tooltip: 'Logout',
         ),

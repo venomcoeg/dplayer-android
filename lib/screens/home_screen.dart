@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
+
 import '../models/video_model.dart';
+import '../services/video_session.dart';
 import '../services/youtube_service.dart';
+import '../theme/app_theme.dart';
 import '../widgets/video_card.dart';
-import 'player_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -25,9 +27,16 @@ class _HomeScreenState extends State<HomeScreen> {
     _loadTrending();
   }
 
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadTrending() async {
-    setState(() { _loading = true; });
+    setState(() => _loading = true);
     final videos = await _service.getTrending();
+    if (!mounted) return;
     setState(() {
       _videos = videos;
       _loading = false;
@@ -37,8 +46,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _search(String q) async {
     if (q.trim().isEmpty) return;
-    setState(() { _loading = true; _searching = true; });
+    setState(() {
+      _loading = true;
+      _searching = true;
+    });
     final videos = await _service.searchVideos(q.trim());
+    if (!mounted) return;
     setState(() {
       _videos = videos;
       _loading = false;
@@ -46,35 +59,48 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  void _open(VideoModel video) {
+    VideoSession.instance.open(video, queue: _videos);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: Colors.transparent,
       body: CustomScrollView(
         slivers: [
           _buildAppBar(),
           _buildSearchBar(),
           _buildTabChips(),
           if (_loading)
-            const SliverFillRemaining(child: Center(
-              child: CircularProgressIndicator(color: Color(0xFFFF0000)),
-            ))
-          else if (_videos.isEmpty)
-            const SliverFillRemaining(child: Center(
-              child: Text('Tidak ada video', style: TextStyle(color: Colors.grey)),
-            ))
-          else
-            SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (_, i) => VideoCard(
-                  video: _videos[i],
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => PlayerScreen(video: _videos[i]),
-                    ),
-                  ),
+            const SliverFillRemaining(
+              child: Center(
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: AppTheme.accent,
                 ),
-                childCount: _videos.length,
+              ),
+            )
+          else if (_videos.isEmpty)
+            const SliverFillRemaining(
+              child: Center(
+                child: Text(
+                  'Tidak ada video',
+                  style: TextStyle(color: AppTheme.textTertiary),
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.only(bottom: 96),
+              sliver: SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (_, i) => VideoCard(
+                    video: _videos[i],
+                    onTap: () => _open(_videos[i]),
+                  ),
+                  childCount: _videos.length,
+                ),
               ),
             ),
         ],
@@ -86,28 +112,35 @@ class _HomeScreenState extends State<HomeScreen> {
     return SliverAppBar(
       floating: true,
       snap: true,
-      backgroundColor: const Color(0xFF0F0F0F),
+      elevation: 0,
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      flexibleSpace: const IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(gradient: AppTheme.topScrim),
+        ),
+      ),
       title: Row(
         children: [
-          Image.asset('assets/logo.png', width: 32, height: 32),
+          Image.asset('assets/logo.png', width: 30, height: 30),
           const SizedBox(width: 8),
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
+            children: const [
+              Text(
                 'dPlayer',
                 style: TextStyle(
-                  color: Colors.white,
+                  color: AppTheme.textPrimary,
                   fontSize: 20,
                   fontWeight: FontWeight.bold,
                   letterSpacing: -0.5,
                 ),
               ),
-              const Text(
+              Text(
                 'By Dadung Kawuk',
                 style: TextStyle(
-                  color: Color(0xFF888888),
+                  color: AppTheme.textSecondary,
                   fontSize: 10,
                   fontWeight: FontWeight.w400,
                 ),
@@ -118,6 +151,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       actions: [
         IconButton(
+          tooltip: 'Muat ulang',
           icon: const Icon(Icons.refresh_rounded),
           onPressed: () {
             _searchCtrl.clear();
@@ -128,19 +162,19 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  SliverToBoxAdapter _buildSearchBar() {
+  Widget _buildSearchBar() {
     return SliverToBoxAdapter(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
         child: TextField(
           controller: _searchCtrl,
-          style: const TextStyle(color: Colors.white),
+          style: const TextStyle(color: AppTheme.textPrimary),
           decoration: InputDecoration(
             hintText: 'Cari video...',
-            prefixIcon: const Icon(Icons.search, color: Color(0xFF888888)),
+            prefixIcon: const Icon(Icons.search, size: 20),
             suffixIcon: _searching
                 ? IconButton(
-                    icon: const Icon(Icons.close, color: Color(0xFF888888)),
+                    icon: const Icon(Icons.close, size: 18),
                     onPressed: () {
                       _searchCtrl.clear();
                       _searching = false;
@@ -156,7 +190,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  SliverToBoxAdapter _buildTabChips() {
+  Widget _buildTabChips() {
     return SliverToBoxAdapter(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -180,20 +214,28 @@ class _HomeScreenState extends State<HomeScreen> {
         duration: const Duration(milliseconds: 200),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
         decoration: BoxDecoration(
-          color: active ? const Color(0xFFFF0000) : const Color(0xFF1A1A1A),
+          color: active ? const Color(0x33FFFFFF) : AppTheme.glassLow,
           borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: active ? AppTheme.glassBorderStrong : AppTheme.glassBorder,
+            width: 0.6,
+          ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 16, color: active ? Colors.white : const Color(0xFF888888)),
+            Icon(
+              icon,
+              size: 15,
+              color: active ? AppTheme.accent : AppTheme.textTertiary,
+            ),
             const SizedBox(width: 6),
             Text(
               label,
               style: TextStyle(
-                color: active ? Colors.white : const Color(0xFF888888),
-                fontSize: 13,
-                fontWeight: active ? FontWeight.bold : FontWeight.normal,
+                color: active ? AppTheme.textPrimary : AppTheme.textSecondary,
+                fontSize: 12,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w400,
               ),
             ),
           ],

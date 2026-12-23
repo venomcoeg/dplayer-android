@@ -1,15 +1,25 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
 import 'screens/home_screen.dart';
 import 'screens/profile_screen.dart';
 import 'services/auth_service.dart';
+import 'services/video_session.dart';
+import 'theme/app_theme.dart';
+import 'widgets/player_overlay.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       statusBarIconBrightness: Brightness.light,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarIconBrightness: Brightness.light,
+      systemNavigationBarContrastEnforced: false,
     ),
   );
   await AuthService().signInSilently();
@@ -24,38 +34,7 @@ class MyApp extends StatelessWidget {
     return MaterialApp(
       title: 'dPlayer',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: const Color(0xFF0F0F0F),
-        colorScheme: const ColorScheme.dark(
-          primary: Color(0xFFFF0000),
-          secondary: Color(0xFFFF4444),
-          surface: Color(0xFF1A1A1A),
-        ),
-        appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFF0F0F0F),
-          elevation: 0,
-          titleTextStyle: TextStyle(
-            color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold,
-          ),
-          iconTheme: IconThemeData(color: Colors.white),
-        ),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: const Color(0xFF1A1A1A),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(24),
-            borderSide: BorderSide.none,
-          ),
-          hintStyle: const TextStyle(color: Color(0xFF666666)),
-        ),
-        bottomNavigationBarTheme: const BottomNavigationBarThemeData(
-          backgroundColor: Color(0xFF0F0F0F),
-          selectedItemColor: Color(0xFFFF0000),
-          unselectedItemColor: Color(0xFF666666),
-          type: BottomNavigationBarType.fixed,
-        ),
-      ),
+      theme: AppTheme.dark(),
       home: const MainScreen(),
     );
   }
@@ -70,29 +49,162 @@ class MainScreen extends StatefulWidget {
 
 class _MainScreenState extends State<MainScreen> {
   int _idx = 0;
+  final _session = VideoSession.instance;
 
-  final _screens = const [
+  static const _screens = [
     HomeScreen(),
     ProfileScreen(),
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _session.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    _session.removeListener(_refresh);
+    _session.close();
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: IndexedStack(index: _idx, children: _screens),
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _idx,
-        onTap: (i) => setState(() => _idx = i),
-        items: const [
-          BottomNavigationBarItem(
-            icon: Icon(Icons.home_rounded),
-            label: 'Beranda',
+    final expanded = _session.isActive && _session.expanded;
+
+    return PopScope(
+      canPop: !_session.isActive,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        if (_session.expanded) {
+          _session.minimize();
+        } else {
+          _session.close();
+        }
+      },
+      child: Scaffold(
+        body: Stack(
+          children: [
+            Positioned.fill(
+              child: IndexedStack(index: _idx, children: _screens),
+            ),
+            const Positioned.fill(child: PlayerOverlay()),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: IgnorePointer(
+                ignoring: expanded,
+                child: AnimatedSlide(
+                  offset: expanded ? const Offset(0, 1) : Offset.zero,
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  child: _GlassNavBar(
+                    index: _idx,
+                    onTap: (i) => setState(() => _idx = i),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Translucent bottom navigation: the GUI stays a thin wash, only the
+/// icons and labels are solid.
+class _GlassNavBar extends StatelessWidget {
+  const _GlassNavBar({required this.index, required this.onTap});
+
+  final int index;
+  final ValueChanged<int> onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+        child: Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.bottomCenter,
+              end: Alignment.topCenter,
+              colors: [Color(0x4D000000), Color(0x14000000)],
+            ),
+            border: Border(
+              top: BorderSide(color: AppTheme.glassBorder, width: 0.5),
+            ),
           ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.account_circle_rounded),
-            label: 'Profil',
+          child: SafeArea(
+            top: false,
+            child: SizedBox(
+              height: 58,
+              child: Row(
+                children: [
+                  _NavItem(
+                    icon: Icons.home_rounded,
+                    label: 'Beranda',
+                    active: index == 0,
+                    onTap: () => onTap(0),
+                  ),
+                  _NavItem(
+                    icon: Icons.account_circle_rounded,
+                    label: 'Profil',
+                    active: index == 1,
+                    onTap: () => onTap(1),
+                  ),
+                ],
+              ),
+            ),
           ),
-        ],
+        ),
+      ),
+    );
+  }
+}
+
+class _NavItem extends StatelessWidget {
+  const _NavItem({
+    required this.icon,
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = active ? AppTheme.textPrimary : AppTheme.textTertiary;
+    return Expanded(
+      child: InkResponse(
+        radius: 34,
+        onTap: onTap,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 22, color: color),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: TextStyle(
+                color: color,
+                fontSize: 10,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
