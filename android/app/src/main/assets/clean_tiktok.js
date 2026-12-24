@@ -117,6 +117,38 @@
     '  position: static !important;\n' +
     '}';
 
+  // Sidebar navigasi desktop (muncul karena UA Desktop): dipatok nol lebar.
+  // Prefiks tag dibuang supaya class-based selector menangani elemen apa pun
+  // (div/header/nav/dll) yang memakai nama class tersebut.
+  var SIDEBAR_HIDE_CSS = [
+    '[data-e2e="nav-foryou"]',
+    '[class*="DivSideNavContainer"]',
+    '[class*="SideNav"]',
+    '[class*="DivHeaderContainer"]',
+    'aside'
+  ].join(',\n') +
+    ' {\n' +
+    '  display: none !important;\n' +
+    '  width: 0 !important;\n' +
+    '}';
+
+  // Konten utama dilebarkan penuh setelah sidebar disembunyikan.
+  var MAIN_FULLWIDTH_CSS = [
+    'main',
+    '[class*="DivBodyContainer"]',
+    '[class*="DivMainContainer"]'
+  ].join(',\n') +
+    ' {\n' +
+    '  margin-left: 0 !important;\n' +
+    '  padding-left: 0 !important;\n' +
+    '  width: 100% !important;\n' +
+    '  max-width: 100vw !important;\n' +
+    '}';
+
+  // Batas lebar untuk mengenali container navigasi di tepi kiri layar.
+  var LEFT_NAV_MAX_WIDTH = 120;
+  var LEFT_SIDE_NAV_MAX_WIDTH = 360;
+
   function isLoginPage() {
     var path = (location.pathname || '').toLowerCase();
     return path === '/login' || path.indexOf('/login/') === 0;
@@ -145,9 +177,11 @@
     }
     // Scroll/touch selalu dilepas, termasuk di halaman /login.
     var css = SCROLL_UNLOCK_CSS + '\n';
-    // Sembunyikan elemen lain hanya di luar /login agar login manual aman.
+    // Layout desktop (sidebar kiri + konten utama dilebarkan) hanya di luar
+    // /login agar alur login manual tetap utuh.
     if (!isLoginPage()) {
-      css += HIDE_SELECTORS + '{display:none !important;}\n' + MODAL_HIDE_CSS + '\n';
+      css += SIDEBAR_HIDE_CSS + '\n' + MAIN_FULLWIDTH_CSS + '\n' +
+        HIDE_SELECTORS + '{display:none !important;}\n' + MODAL_HIDE_CSS + '\n';
     }
     // Terapkan ulang bila halaman mengubah/menghapus <style> kita.
     if (css !== lastCssText || styleEl.textContent !== css) {
@@ -291,6 +325,61 @@
         if (kept !== el.className) el.className = kept;
       }
     });
+  }
+
+  /**
+   * Sembunyikan sidebar navigasi desktop yang menempel di tepi kiri layar:
+   * elemen <nav>/aside/kelas SideNav yang menempel di kiri, atau container
+   * tetap (position fixed/sticky, left: 0) dengan lebar < 120px.
+   * Dipanggil tiap 400ms oleh sweep().
+   */
+  function hideLeftNavContainers() {
+    if (!document.body || isLoginPage()) return;
+
+    var candidates = document.querySelectorAll(
+      'nav, aside, [class*="SideNav"], [class*="DivSideNavContainer"]'
+    );
+    for (var i = 0; i < candidates.length; i++) {
+      var el = candidates[i];
+      if (!el.isConnected || isProtected(el) || el.dataset.dtiktubHidden === '1') continue;
+
+      var rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.left > 2) continue; // belum terpasang di sisi kiri
+
+      var style = window.getComputedStyle(el);
+      var pinned = style.position === 'fixed' || style.position === 'sticky';
+      var cls = typeof el.className === 'string' ? el.className : '';
+      var navLike = el.tagName === 'NAV' || el.tagName === 'ASIDE' ||
+        /SideNav/i.test(cls);
+      var thinLeftRail = rect.width < LEFT_NAV_MAX_WIDTH;
+      var leftSideNav = navLike && rect.width < LEFT_SIDE_NAV_MAX_WIDTH;
+
+      // Container tetap tipis di kiri, atau nav/sidebar selebar kolom sisi kiri.
+      if (!(pinned && thinLeftRail) && !leftSideNav) continue;
+
+      hideElement(el);
+    }
+
+    // Naik ke pembungkus sidebar untuk penanda menu [data-e2e="nav-foryou"],
+    // sehingga parent sidebar ikut tersembunyi walau class-nya tidak dikenal.
+    var markers = document.querySelectorAll('[data-e2e="nav-foryou"]');
+    for (var m = 0; m < markers.length; m++) {
+      var marker = markers[m];
+      if (!marker.isConnected) continue;
+      var anc = marker.parentElement;
+      var sidebar = null;
+      while (anc && anc !== document.body && anc !== document.documentElement) {
+        var r = anc.getBoundingClientRect();
+        var atLeftEdge = r.left <= 2;
+        var columnWidth = r.width > 0 && r.width <= LEFT_SIDE_NAV_MAX_WIDTH;
+        var holdsMain = !!anc.querySelector('main, [class*="DivBodyContainer"]');
+        if (atLeftEdge && columnWidth && !holdsMain && !isProtected(anc)) {
+          sidebar = anc; // ambil ancestor paling atas yang masih kolom kiri
+        }
+        anc = anc.parentElement;
+      }
+      if (sidebar) hideElement(sidebar);
+    }
   }
 
   function hideIntrusiveOverlays() {
@@ -453,6 +542,7 @@
   function sweep() {
     applyCss();
     unlockScroll();
+    hideLeftNavContainers();
     removeBlockingOverlays();
     hideIntrusiveOverlays();
     aggressiveSweep();
