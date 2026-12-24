@@ -1,23 +1,67 @@
 package com.trexz.youtube_player_app
 
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.Build
+import android.os.Bundle
 import android.util.Rational
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import kotlin.math.roundToInt
 
 class MainActivity : FlutterActivity() {
-    private val PIP_CHANNEL = "com.trexz.dplayer/pip"
-    private val SYSTEM_CHANNEL = "com.trexz.dplayer/system"
+    companion object {
+        private const val PIP_CHANNEL = "com.trexz.dplayer/pip"
+        private const val SYSTEM_CHANNEL = "com.trexz.dplayer/system"
+        private const val ACTION_PIP_TOGGLE = "com.trexz.youtube_player_app.PIP_TOGGLE_PLAYBACK"
+        private const val PIP_TOGGLE_REQUEST_CODE = 1001
+    }
 
     private var pipChannel: MethodChannel? = null
     private var isPipAllowed = false
     private var isInPipMode = false
+    private var isEnteringPip = false
+    private var isPlaying = false
+    private var receiverRegistered = false
+
+    /// Native PiP RemoteAction taps are forwarded to Flutter, which calls
+    /// playVideo() / pauseVideo() on the YouTube player controller.
+    private val pipToggleReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != ACTION_PIP_TOGGLE) return
+            pipChannel?.invokeMethod("pipTogglePlayback", null)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val filter = IntentFilter(ACTION_PIP_TOGGLE)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(pipToggleReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(pipToggleReceiver, filter)
+        }
+        receiverRegistered = true
+    }
+
+    override fun onDestroy() {
+        if (receiverRegistered) {
+            unregisterReceiver(pipToggleReceiver)
+            receiverRegistered = false
+        }
+        super.onDestroy()
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -30,10 +74,7 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "enterPip" -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        val params = PictureInPictureParams.Builder()
-                            .setAspectRatio(Rational(16, 9))
-                            .build()
-                        enterPictureInPictureMode(params)
+                        enterPip()
                         result.success(true)
                     } else {
                         result.error("UNSUPPORTED", "PiP requires Android 8+", null)
@@ -43,6 +84,15 @@ class MainActivity : FlutterActivity() {
                 // wanted, i.e. whether a video is currently loaded.
                 "setPipAllowed" -> {
                     isPipAllowed = call.argument<Boolean>("allowed") ?: false
+                    result.success(true)
+                }
+                // Flutter mirrors the player state so the PiP action icon
+                // switches between Play and Pause.
+                "updatePipPlayback" -> {
+                    isPlaying = call.argument<Boolean>("playing") ?: false
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPipMode) {
+                        updatePipActions()
+                    }
                     result.success(true)
                 }
                 else -> result.notImplemented()
@@ -86,14 +136,81 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun buildPipParams(): PictureInPictureParams {
+        val toggleIntent = Intent(ACTION_PIP_TOGGLE).setPackage(packageName)
+        val pendingIntent = PendingIntent.getBroadcast(
+            this,
+            PIP_TOGGLE_REQUEST_CODE,
+            toggleIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val icon = if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+        val title = if (isPlaying) "Pause" else "Play"
+        val description = if (isPlaying) "Jeda video" else "Putar video"
+        val action = RemoteAction(
+            resources.getDrawable(icon, theme),
+            title,
+            description,
+            pendingIntent
+        )
+        return PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+            .setActions(listOf(action))
+            .build()
+    }
+
+    private fun enterPip() {
+        isEnteringPip = true
+        // Pastikan WebView tetap aktif saat transisi ke PiP.
+        resumeWebViewPlayback()
+        try {
+            enterPictureInPictureMode(buildPipParams())
+        } catch (e: IllegalStateException) {
+            isEnteringPip = false
+        }
+    }
+
+    private fun updatePipActions() {
+        if (!isInPipMode) return
+        try {
+            setPictureInPictureParams(buildPipParams())
+        } catch (e: IllegalStateException) {
+            // Activity sudah keluar dari mode PiP.
+        }
+    }
+
+    /// WebView.pauseTimers() bersifat global per proses; pastikan tidak ada
+    /// timer WebView yang tertinggal pause saat masuk/menjalankan PiP.
+    private fun resumeWebViewPlayback() {
+        val root = window?.decorView ?: return
+        resumeWebViews(root)
+        root.post { resumeWebViews(root) }
+    }
+
+    private fun resumeWebViews(view: View) {
+        if (view is WebView) {
+            try {
+                view.onResume()
+                view.resumeTimers()
+            } catch (_: Exception) {
+                // WebView belum siap atau sudah dilepas.
+            }
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                resumeWebViews(view.getChildAt(i))
+            }
+        }
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         // Auto-enter PiP saat user tekan home, hanya jika ada video aktif.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isPipAllowed && !isInPipMode) {
-            val params = PictureInPictureParams.Builder()
-                .setAspectRatio(Rational(16, 9))
-                .build()
-            enterPictureInPictureMode(params)
+        // Tidak ada pemutaran yang dijeda di sini; WebView tetap dilanjutkan.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            isPipAllowed && !isInPipMode && !isEnteringPip
+        ) {
+            enterPip()
         }
     }
 
@@ -103,8 +220,37 @@ class MainActivity : FlutterActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipMode = isInPictureInPictureMode
+        if (isInPictureInPictureMode) {
+            isEnteringPip = false
+            // Jangan jeda video di PiP: sentuhan ke WebView diblokir Android,
+            // sehingga kontrol Play/Pause lewat RemoteAction native.
+            resumeWebViewPlayback()
+            updatePipActions()
+        }
         // Beri tahu Flutter agar hanya pemutar video yang ditampilkan dan
         // playback tidak dijeda selama mode PiP.
         pipChannel?.invokeMethod("pipModeChanged", isInPictureInPictureMode)
+    }
+
+    override fun onPause() {
+        // Saat masuk/berada di PiP jangan forward lifecycle inactive/paused
+        // ke Flutter maupun platform view (bisa mem-pause WebView & timers).
+        if (!isInPipMode && !isEnteringPip) {
+            super.onPause()
+        } else {
+            resumeWebViewPlayback()
+        }
+    }
+
+    override fun onStop() {
+        if (!isInPipMode && !isEnteringPip) {
+            super.onStop()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!isInPipMode) isEnteringPip = false
+        if (isInPipMode) resumeWebViewPlayback()
     }
 }

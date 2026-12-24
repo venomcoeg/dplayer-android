@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart' show debugPrint;
@@ -111,17 +112,28 @@ class _MainScreenState extends State<MainScreen> {
         if (lastPress != null &&
             now.difference(lastPress) <= const Duration(seconds: 2)) {
           _lastBackPress = null;
+          // Back 2x di Beranda saat video sedang diputar masuk ke PiP,
+          // bukan menutup aplikasi. Hanya keluar bila tidak ada video aktif.
+          if (_session.hasPlayingVideo) {
+            unawaited(_pip.enterPip());
+            return;
+          }
           SystemNavigator.pop();
           return;
         }
 
         _lastBackPress = now;
+        final playing = _session.hasPlayingVideo;
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(
-            const SnackBar(
-              content: Text('Tekan kembali sekali lagi untuk keluar'),
-              duration: Duration(seconds: 2),
+            SnackBar(
+              content: Text(
+                playing
+                    ? 'Tekan kembali sekali lagi untuk masuk PiP'
+                    : 'Tekan kembali sekali lagi untuk keluar',
+              ),
+              duration: const Duration(seconds: 2),
             ),
           );
       },

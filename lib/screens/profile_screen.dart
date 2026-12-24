@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -65,22 +68,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _checkForUpdates() async {
-    final releasesUri = Uri.parse(
-      'https://github.com/venomcoeg/dplayer-android/releases',
+    await showDialog<void>(
+      context: context,
+      builder: (_) => const _UpdateDialog(),
     );
-    try {
-      final opened = await launchUrl(
-        releasesUri,
-        mode: LaunchMode.externalApplication,
-      );
-      if (!opened && mounted) {
-        _showMessage('Tidak dapat membuka halaman GitHub Releases.');
-      }
-    } catch (_) {
-      if (mounted) {
-        _showMessage('Tidak dapat membuka halaman GitHub Releases.');
-      }
-    }
   }
 
   void _showMessage(String message) {
@@ -134,7 +125,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
           IconButton(
             tooltip: 'Cek Update',
             onPressed: _checkForUpdates,
-            icon: const Icon(Icons.system_update_rounded),
+            icon: const Icon(
+              Icons.system_update_rounded,
+              color: AppTheme.accent,
+            ),
           ),
           const SizedBox(width: 4),
         ],
@@ -303,5 +297,276 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
       ],
     );
+  }
+}
+
+/// Dark-themed update checker: fetches the latest GitHub Release, compares it
+/// against the app version, and only opens the release page on user action.
+class _UpdateDialog extends StatefulWidget {
+  const _UpdateDialog({super.key});
+
+  @override
+  State<_UpdateDialog> createState() => _UpdateDialogState();
+}
+
+class _UpdateDialogState extends State<_UpdateDialog> {
+  // Keep in sync with `version:` in pubspec.yaml.
+  static const _appVersion = '1.1.4';
+  static const _releasesApi =
+      'https://api.github.com/repos/venomcoeg/dplayer-android/releases/latest';
+  static const _releasesFallback =
+      'https://github.com/venomcoeg/dplayer-android/releases';
+
+  bool _loading = true;
+  bool _hasUpdate = false;
+  String? _latestVersion;
+  String? _releaseUrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkForUpdates();
+  }
+
+  Future<void> _checkForUpdates() async {
+    try {
+      final response = await http
+          .get(
+            Uri.parse(_releasesApi),
+            headers: const {
+              'Accept': 'application/vnd.github+json',
+              'User-Agent': 'dPlayer-Android',
+            },
+          )
+          .timeout(const Duration(seconds: 10));
+
+      if (response.statusCode != 200) {
+        throw StateError('GitHub API: ${response.statusCode}');
+      }
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final tag = (data['tag_name'] as String?)?.trim() ?? '';
+      final latest = tag.startsWith(RegExp(r'^[vV]')) ? tag.substring(1) : tag;
+      if (latest.isEmpty) throw const FormatException('Empty tag_name');
+
+      final htmlUrl = data['html_url'] as String?;
+      if (!mounted) return;
+      setState(() {
+        _latestVersion = latest;
+        _releaseUrl = (htmlUrl != null && htmlUrl.isNotEmpty)
+            ? htmlUrl
+            : _releasesFallback;
+        _hasUpdate = _compareVersions(latest, _appVersion) > 0;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+    }
+  }
+
+  /// Compares dotted numeric versions after stripping an optional `v` prefix
+  /// and any pre-release/build suffix.
+  static int _compareVersions(String a, String b) {
+    List<int> parts(String version) {
+      final core = version
+          .replaceFirst(RegExp(r'^[vV]'), '')
+          .split(RegExp(r'[-+]'))
+          .first;
+      return core.split('.').map((p) => int.tryParse(p) ?? 0).toList();
+    }
+
+    final left = parts(a);
+    final right = parts(b);
+    final length = left.length > right.length ? left.length : right.length;
+    for (var i = 0; i < length; i++) {
+      final l = i < left.length ? left[i] : 0;
+      final r = i < right.length ? right[i] : 0;
+      if (l != r) return l.compareTo(r);
+    }
+    return 0;
+  }
+
+  Future<void> _openRelease(String url) async {
+    final uri = Uri.tryParse(url) ?? Uri.parse(_releasesFallback);
+    try {
+      final opened = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!opened) throw StateError('launchUrl returned false');
+      if (mounted) Navigator.of(context).pop();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(content: Text('Tidak dapat membuka halaman rilis.')),
+        );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: const Color(0xF2111111),
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: AppTheme.glassBorder, width: 0.6),
+      ),
+      title: Row(
+        children: [
+          const Icon(Icons.system_update_rounded, color: AppTheme.accent),
+          const SizedBox(width: 10),
+          const Expanded(
+            child: Text(
+              'Cek Pembaruan',
+              style: TextStyle(
+                color: AppTheme.textPrimary,
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+      content: _buildContent(),
+      actions: _buildActions(),
+    );
+  }
+
+  Widget _buildContent() {
+    if (_loading) {
+      return const Row(
+        children: [
+          SizedBox(
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: AppTheme.accent,
+            ),
+          ),
+          SizedBox(width: 12),
+          Text(
+            'Memeriksa pembaruan...',
+            style: TextStyle(color: AppTheme.textSecondary, fontSize: 14),
+          ),
+        ],
+      );
+    }
+
+    if (_hasUpdate) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Pembaruan tersedia!',
+            style: TextStyle(
+              color: AppTheme.accent,
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Versi saat ini: $_appVersion → Versi terbaru: $_latestVersion',
+            style: const TextStyle(
+              color: AppTheme.textSecondary,
+              fontSize: 13,
+            ),
+          ),
+        ],
+      );
+    }
+
+    if (_latestVersion != null) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Aplikasi sudah versi terbaru',
+            style: TextStyle(
+              color: AppTheme.textPrimary,
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Versi $_appVersion',
+            style: const TextStyle(
+              color: AppTheme.textSecondary,
+              fontSize: 13,
+            ),
+          ),
+        ],
+      );
+    }
+
+    return const Text(
+      'Gagal memeriksa pembaruan. Pastikan koneksi internet aktif.',
+      style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+    );
+  }
+
+  List<Widget> _buildActions() {
+    if (_loading) return const [];
+
+    if (_hasUpdate) {
+      return [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text(
+            'Nanti',
+            style: TextStyle(color: AppTheme.textSecondary),
+          ),
+        ),
+        ElevatedButton.icon(
+          onPressed: () => _openRelease(_releaseUrl ?? _releasesFallback),
+          icon: const Icon(Icons.system_update_rounded, size: 18),
+          label: const Text('Update Sekarang'),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppTheme.accent,
+            foregroundColor: Colors.white,
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+          ),
+        ),
+      ];
+    }
+
+    if (_latestVersion == null) {
+      return [
+        TextButton(
+          onPressed: () => _openRelease(_releasesFallback),
+          child: const Text(
+            'Buka GitHub',
+            style: TextStyle(color: AppTheme.textSecondary),
+          ),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text(
+            'Tutup',
+            style: TextStyle(color: AppTheme.textPrimary),
+          ),
+        ),
+      ];
+    }
+
+    return [
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: const Text(
+          'Tutup',
+          style: TextStyle(color: AppTheme.textPrimary),
+        ),
+      ),
+    ];
   }
 }

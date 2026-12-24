@@ -83,15 +83,26 @@ class _PlayerOverlayState extends State<PlayerOverlay>
 
   /// In PiP only the video is shown; the rest of the GUI is hidden.
   void _onPipChanged() {
+    if (_pipService.isInPip.value) {
+      // Keep playback alive through the PiP transition and sync the icon.
+      _session.resumePlaybackIfNeeded();
+      _pipService.syncPlaying(_session.isPlaying);
+    }
     if (mounted) setState(() {});
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Never pause the video when the app is inactive/paused because the
-    // activity may be visible inside the PiP window. Outside PiP the app
-    // also keeps playing in background (background play), so there is
-    // nothing to pause here either.
+    // While in PiP the Android activity can still report inactive/paused.
+    // Never call pauseVideo() then; resume playback if it was playing.
+    if (_pipService.isInPip.value &&
+        (state == AppLifecycleState.inactive ||
+            state == AppLifecycleState.paused ||
+            state == AppLifecycleState.hidden)) {
+      _session.resumePlaybackIfNeeded();
+      return;
+    }
+    _session.handleAppLifecycleState(state);
   }
 
   void _onSession() {

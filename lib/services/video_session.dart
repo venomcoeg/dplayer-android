@@ -1,27 +1,35 @@
 import 'dart:async';
+import 'dart:ui' show AppLifecycleState;
 
 import 'package:flutter/foundation.dart';
 import 'package:youtube_player_flutter/youtube_player_flutter.dart';
 
 import '../models/video_model.dart';
 import 'history_service.dart';
+import 'pip_service.dart';
 
 /// Keeps a single YouTube player alive across the app.
 ///
 /// Because the player widget never leaves the tree, pressing back can shrink
 /// it into the in-app mini player without interrupting playback.
 class VideoSession extends ChangeNotifier {
-  VideoSession._();
+  VideoSession._() {
+    // Native PiP Play/Pause RemoteAction taps arrive through PipService.
+    _pip.onPlaybackToggle = togglePlayback;
+  }
   static final VideoSession instance = VideoSession._();
 
   final _history = HistoryService();
+  final _pip = PipService.instance;
 
   VideoModel? _video;
   YoutubePlayerController? _controller;
-  StreamSubscription<YoutubePlayerValue>? _controllerSubscription;
+  StreamSubscription<YoutubePlayerValue>? _readySubscription;
+  StreamSubscription<YoutubePlayerValue>? _playbackSubscription;
   List<VideoModel> _queue = const [];
   int _index = 0;
   bool _expanded = false;
+  bool _wasPlayingBeforeLifecycle = false;
 
   VideoModel? get video => _video;
   YoutubePlayerController? get controller => _controller;
@@ -30,18 +38,23 @@ class VideoSession extends ChangeNotifier {
   bool get expanded => _expanded;
   bool get isActive => _video != null && _controller != null;
 
+  /// True only when a video is loaded and actually playing (not paused).
+  bool get isPlaying => _controller?.value.playerState == PlayerState.playing;
+  bool get hasPlayingVideo => isActive && isPlaying;
+
   /// Opens [video]; [queue] is the playlist used by next/previous.
   void open(VideoModel video, {List<VideoModel>? queue}) {
     if (queue != null) _queue = queue;
 
     if (_video?.id == video.id && _controller != null) {
       _expanded = true;
-      _playWhenReady(_controller!);
+      play();
       notifyListeners();
       return;
     }
 
-    _cancelControllerSubscription();
+    _cancelReadySubscription();
+    _cancelPlaybackSubscription();
     _controller?.close();
     _video = video;
     _index = _queue.indexWhere((v) => v.id == video.id);
@@ -60,10 +73,23 @@ class VideoSession extends ChangeNotifier {
       ),
     );
     _controller = controller;
+    _bindPlaybackStream(controller);
+    _pip.syncPlaying(false);
     _playWhenReady(controller);
     _expanded = true;
     _history.addToHistory(video);
     notifyListeners();
+  }
+
+  /// Mirrors playback state to Android so the PiP RemoteAction icon flips.
+  void _bindPlaybackStream(YoutubePlayerController controller) {
+    _cancelPlaybackSubscription();
+    _playbackSubscription = controller.stream.listen((value) {
+      if (!identical(_controller, controller)) return;
+      final playing = value.playerState == PlayerState.playing;
+      _pip.setPlaying(playing);
+      if (playing) _wasPlayingBeforeLifecycle = false;
+    });
   }
 
   void _playWhenReady(YoutubePlayerController controller) {
@@ -72,18 +98,79 @@ class VideoSession extends ChangeNotifier {
       return;
     }
 
-    _cancelControllerSubscription();
-    _controllerSubscription = controller.stream.listen((value) {
+    _cancelReadySubscription();
+    _readySubscription = controller.stream.listen((value) {
       if (!value.isReady || !identical(_controller, controller)) return;
-      _cancelControllerSubscription();
+      _cancelReadySubscription();
       controller.playVideo();
     });
   }
 
-  void _cancelControllerSubscription() {
-    final subscription = _controllerSubscription;
-    _controllerSubscription = null;
+  void _cancelReadySubscription() {
+    final subscription = _readySubscription;
+    _readySubscription = null;
     if (subscription != null) unawaited(subscription.cancel());
+  }
+
+  void _cancelPlaybackSubscription() {
+    final subscription = _playbackSubscription;
+    _playbackSubscription = null;
+    if (subscription != null) unawaited(subscription.cancel());
+  }
+
+  /// Starts/resumes playback; waits for the player to be ready if needed.
+  void play() {
+    final controller = _controller;
+    if (controller == null) return;
+    if (controller.value.isReady) {
+      controller.playVideo();
+      return;
+    }
+    _playWhenReady(controller);
+  }
+
+  void pause() => _controller?.pauseVideo();
+
+  /// Entry point for the native PiP Play/Pause RemoteAction.
+  void togglePlayback() {
+    if (isPlaying) {
+      pause();
+    } else {
+      play();
+    }
+  }
+
+  /// In PiP never pauses playback; resumes it if it was playing before the
+  /// lifecycle/PiP transition briefly paused the WebView.
+  void resumePlaybackIfNeeded() {
+    if (_wasPlayingBeforeLifecycle || isPlaying) {
+      play();
+      _wasPlayingBeforeLifecycle = false;
+    }
+  }
+
+  /// Handles activity lifecycle events reported by PlayerOverlay.
+  void handleAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+        if (_pip.isInPip.value) {
+          // Do NOT call pauseVideo() while the activity is in PiP mode.
+          resumePlaybackIfNeeded();
+          return;
+        }
+        _wasPlayingBeforeLifecycle = isPlaying;
+        break;
+      case AppLifecycleState.resumed:
+        if (_pip.isInPip.value || _wasPlayingBeforeLifecycle) {
+          resumePlaybackIfNeeded();
+        }
+        _wasPlayingBeforeLifecycle = false;
+        break;
+      case AppLifecycleState.detached:
+        break;
+    }
   }
 
   /// Back from the full player: keep playing in the mini player.
@@ -100,11 +187,15 @@ class VideoSession extends ChangeNotifier {
   }
 
   void close() {
-    _cancelControllerSubscription();
+    _cancelReadySubscription();
+    _cancelPlaybackSubscription();
     _controller?.close();
     _controller = null;
     _video = null;
     _expanded = false;
+    _wasPlayingBeforeLifecycle = false;
+    _pip.setAllowed(false);
+    _pip.syncPlaying(false);
     notifyListeners();
   }
 
