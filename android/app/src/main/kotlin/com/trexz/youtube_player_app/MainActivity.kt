@@ -47,18 +47,32 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val filter = IntentFilter(ACTION_PIP_TOGGLE)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(pipToggleReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(pipToggleReceiver, filter)
+        registerPipReceiver()
+    }
+
+    private fun registerPipReceiver() {
+        // Hindari registrasi ganda yang bisa membuat receiver bocor.
+        if (receiverRegistered) return
+        try {
+            val filter = IntentFilter(ACTION_PIP_TOGGLE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(pipToggleReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(pipToggleReceiver, filter)
+            }
+            receiverRegistered = true
+        } catch (e: Exception) {
+            receiverRegistered = false
         }
-        receiverRegistered = true
     }
 
     override fun onDestroy() {
         if (receiverRegistered) {
-            unregisterReceiver(pipToggleReceiver)
+            try {
+                unregisterReceiver(pipToggleReceiver)
+            } catch (e: Exception) {
+                // Receiver sudah tidak terdaftar / activity sedang teardown.
+            }
             receiverRegistered = false
         }
         super.onDestroy()
@@ -75,8 +89,7 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "enterPip" -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        enterPip()
-                        result.success(true)
+                        result.success(enterPip())
                     } else {
                         result.error("UNSUPPORTED", "PiP requires Android 8+", null)
                     }
@@ -139,11 +152,17 @@ class MainActivity : FlutterActivity() {
 
     private fun buildPipParams(): PictureInPictureParams {
         val toggleIntent = Intent(ACTION_PIP_TOGGLE).setPackage(packageName)
+        val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PendingIntent.FLAG_IMMUTABLE
+            } else {
+                0
+            })
         val pendingIntent = PendingIntent.getBroadcast(
             this,
             PIP_TOGGLE_REQUEST_CODE,
             toggleIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            pendingFlags
         )
         val icon = if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
         val title = if (isPlaying) "Pause" else "Play"
@@ -160,23 +179,33 @@ class MainActivity : FlutterActivity() {
             .build()
     }
 
-    private fun enterPip() {
+    private fun enterPip(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        // Jangan masuk PiP saat activity sedang finishing/teardown atau
+        // transisi PiP lain masih berjalan (mis. Back 2x beruntun).
+        if (isFinishing || isDestroyed || isInPipMode || isEnteringPip) {
+            return false
+        }
         isEnteringPip = true
         // Pastikan WebView tetap aktif saat transisi ke PiP.
         resumeWebViewPlayback()
-        try {
-            enterPictureInPictureMode(buildPipParams())
-        } catch (e: IllegalStateException) {
+        return try {
+            val entered = enterPictureInPictureMode(buildPipParams())
+            if (!entered) isEnteringPip = false
+            entered
+        } catch (e: Exception) {
             isEnteringPip = false
+            false
         }
     }
 
     private fun updatePipActions() {
-        if (!isInPipMode) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (!isInPipMode || isFinishing || isDestroyed) return
         try {
             setPictureInPictureParams(buildPipParams())
-        } catch (e: IllegalStateException) {
-            // Activity sudah keluar dari mode PiP.
+        } catch (e: Exception) {
+            // Activity sudah keluar dari mode PiP / sedang transisi.
         }
     }
 

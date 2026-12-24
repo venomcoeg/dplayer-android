@@ -311,7 +311,7 @@ class _UpdateDialog extends StatefulWidget {
 
 class _UpdateDialogState extends State<_UpdateDialog> {
   // Keep in sync with `version:` in pubspec.yaml.
-  static const _appVersion = '1.1.4';
+  static const _appVersion = '1.1.5';
   static const _releasesApi =
       'https://api.github.com/repos/venomcoeg/dplayer-android/releases/latest';
   static const _releasesFallback =
