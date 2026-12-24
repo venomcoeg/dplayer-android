@@ -484,6 +484,7 @@ class _PlayerOverlayState extends State<PlayerOverlay>
         key: ValueKey(controller),
         controller: controller,
         aspectRatio: 16 / 9,
+        autoPlayWhenVisible: false,
         autoFullScreen: true,
         enableFullScreenOnVerticalDrag: false,
         backgroundColor: Colors.black,

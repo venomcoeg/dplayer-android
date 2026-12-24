@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:youtube_player_flutter/youtube_player_flutter.dart';
 
@@ -16,6 +18,7 @@ class VideoSession extends ChangeNotifier {
 
   VideoModel? _video;
   YoutubePlayerController? _controller;
+  StreamSubscription<YoutubePlayerValue>? _controllerSubscription;
   List<VideoModel> _queue = const [];
   int _index = 0;
   bool _expanded = false;
@@ -33,15 +36,17 @@ class VideoSession extends ChangeNotifier {
 
     if (_video?.id == video.id && _controller != null) {
       _expanded = true;
+      _playWhenReady(_controller!);
       notifyListeners();
       return;
     }
 
+    _cancelControllerSubscription();
     _controller?.close();
     _video = video;
     _index = _queue.indexWhere((v) => v.id == video.id);
     if (_index < 0) _index = 0;
-    _controller = YoutubePlayerController.fromVideoId(
+    final controller = YoutubePlayerController.fromVideoId(
       videoId: video.id,
       autoPlay: true,
       params: const YoutubePlayerParams(
@@ -54,9 +59,31 @@ class VideoSession extends ChangeNotifier {
         color: ProgressBarColor.white,
       ),
     );
+    _controller = controller;
+    _playWhenReady(controller);
     _expanded = true;
     _history.addToHistory(video);
     notifyListeners();
+  }
+
+  void _playWhenReady(YoutubePlayerController controller) {
+    if (controller.value.isReady) {
+      controller.playVideo();
+      return;
+    }
+
+    _cancelControllerSubscription();
+    _controllerSubscription = controller.stream.listen((value) {
+      if (!value.isReady || !identical(_controller, controller)) return;
+      _cancelControllerSubscription();
+      controller.playVideo();
+    });
+  }
+
+  void _cancelControllerSubscription() {
+    final subscription = _controllerSubscription;
+    _controllerSubscription = null;
+    if (subscription != null) unawaited(subscription.cancel());
   }
 
   /// Back from the full player: keep playing in the mini player.
@@ -73,6 +100,7 @@ class VideoSession extends ChangeNotifier {
   }
 
   void close() {
+    _cancelControllerSubscription();
     _controller?.close();
     _controller = null;
     _video = null;

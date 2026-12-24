@@ -55,6 +55,7 @@ class MainScreen extends StatefulWidget {
 
 class _MainScreenState extends State<MainScreen> {
   int _idx = 0;
+  DateTime? _lastBackPress;
   final _session = VideoSession.instance;
   final _pip = PipService.instance;
 
@@ -90,14 +91,39 @@ class _MainScreenState extends State<MainScreen> {
     final hideChrome = expanded || inPip;
 
     return PopScope(
-      canPop: !_session.isActive,
+      canPop: false,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
-        if (_session.expanded) {
+        if (_session.isActive && _session.expanded) {
+          _lastBackPress = null;
+          _idx = 0;
           _session.minimize();
-        } else {
-          _session.close();
+          return;
         }
+        if (_idx != 0) {
+          _lastBackPress = null;
+          setState(() => _idx = 0);
+          return;
+        }
+
+        final now = DateTime.now();
+        final lastPress = _lastBackPress;
+        if (lastPress != null &&
+            now.difference(lastPress) <= const Duration(seconds: 2)) {
+          _lastBackPress = null;
+          SystemNavigator.pop();
+          return;
+        }
+
+        _lastBackPress = now;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('Tekan kembali sekali lagi untuk keluar'),
+              duration: Duration(seconds: 2),
+            ),
+          );
       },
       child: Scaffold(
         body: Stack(
@@ -122,7 +148,10 @@ class _MainScreenState extends State<MainScreen> {
                   curve: Curves.easeOutCubic,
                   child: _GlassNavBar(
                     index: _idx,
-                    onTap: (i) => setState(() => _idx = i),
+                    onTap: (i) {
+                      _lastBackPress = null;
+                      setState(() => _idx = i);
+                    },
                   ),
                 ),
               ),

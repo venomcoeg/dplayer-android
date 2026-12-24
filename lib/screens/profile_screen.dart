@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../models/video_model.dart';
 import '../services/auth_service.dart';
@@ -46,15 +47,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final account = await _auth.signIn();
       if (!mounted) return;
       if (account == null) {
-        _showLoginMessage('Login Google dibatalkan. Silakan coba lagi.');
+        _showMessage('Login Google dibatalkan. Silakan coba lagi.');
       } else {
         setState(() {});
       }
     } on AuthServiceException catch (error) {
-      if (mounted) _showLoginMessage(error.message);
+      if (mounted) _showMessage(error.message);
     } catch (_) {
       if (mounted) {
-        _showLoginMessage(
+        _showMessage(
           'Login Google gagal. Periksa koneksi dan konfigurasi Google Sign-In, lalu coba lagi.',
         );
       }
@@ -63,7 +64,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
-  void _showLoginMessage(String message) {
+  Future<void> _checkForUpdates() async {
+    final releasesUri = Uri.parse(
+      'https://github.com/venomcoeg/dplayer-android/releases',
+    );
+    try {
+      final opened = await launchUrl(
+        releasesUri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!opened && mounted) {
+        _showMessage('Tidak dapat membuka halaman GitHub Releases.');
+      }
+    } catch (_) {
+      if (mounted) {
+        _showMessage('Tidak dapat membuka halaman GitHub Releases.');
+      }
+    }
+  }
+
+  void _showMessage(String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
@@ -85,25 +105,39 @@ class _ProfileScreenState extends State<ProfileScreen> {
           children: [
             Image.asset('assets/logo.png', width: 28, height: 28),
             const SizedBox(width: 8),
-            const Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  'dPlayer',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-                Text(
-                  'By Dadung Kawuk',
-                  style: TextStyle(
-                    fontSize: 10,
-                    color: AppTheme.textSecondary,
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'dPlayer',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                   ),
-                ),
-              ],
+                  Text(
+                    'By Dadung Kawuk',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
+        actions: [
+          IconButton(
+            tooltip: 'Cek Update',
+            onPressed: _checkForUpdates,
+            icon: const Icon(Icons.system_update_rounded),
+          ),
+          const SizedBox(width: 4),
+        ],
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.only(bottom: 96),
