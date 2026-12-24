@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - master
+      - feature/yt-tiktok-hub
   workflow_dispatch:
 
 jobs:
