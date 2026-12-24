@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -34,6 +35,19 @@ class HomeHubActivity : Activity() {
             setPadding(dp(24), dp(24), dp(24), dp(24))
         }
 
+        val logo = ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher_round)
+            contentDescription = "dTikTub"
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        root.addView(
+            logo,
+            LinearLayout.LayoutParams(dp(92), dp(92)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(14)
+            }
+        )
+
         val title = TextView(this).apply {
             text = "dTikTub"
             setTextColor(Color.WHITE)
@@ -50,7 +64,7 @@ class HomeHubActivity : Activity() {
         )
 
         val subtitle = TextView(this).apply {
-            text = "Pilih layar yang ingin dibuka"
+            text = "Pilih Mau Nonton Apa"
             setTextColor(Color.parseColor("#99FFFFFF"))
             textSize = 14f
             gravity = Gravity.CENTER_HORIZONTAL
