@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -147,8 +148,8 @@ class TikTokActivity : Activity() {
 
             // Injeksi paling awal: sebelum parser selesai, agar pengamat DOM
             // sudah aktif begitu body terbentuk dan overlay belum sempat muncul.
-            override fun onPageStarted(view: WebView?, url: String?) {
-                super.onPageStarted(view, url)
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
                 injectCleanScript()
             }
 
