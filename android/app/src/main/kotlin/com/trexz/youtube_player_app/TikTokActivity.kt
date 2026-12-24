@@ -38,6 +38,11 @@ class TikTokActivity : Activity() {
         private const val MENU_REFRESH = 1
         private const val MENU_TOGGLE_AUTO_SKIP = 2
         private const val MENU_LOGIN = 3
+        // User-Agent mobile Chrome standar (tanpa penanda "wv"/WebView) agar
+        // TikTok tidak memicu alur "Open App" / intent snssdk secara agresif.
+        private const val FALLBACK_MOBILE_UA =
+            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
     }
 
     private lateinit var webView: WebView
@@ -117,6 +122,8 @@ class TikTokActivity : Activity() {
             cacheMode = WebSettings.LOAD_DEFAULT
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
+            userAgentString = (WebSettings.getDefaultUserAgent(this@TikTokActivity) ?: FALLBACK_MOBILE_UA)
+                .replace("; wv", "")
         }
 
         CookieManager.getInstance().apply {
@@ -220,14 +227,17 @@ class TikTokActivity : Activity() {
         popup.show()
     }
 
-    /** Blokir redirect ke aplikasi luar, izinkan hanya http/https TikTok. */
+    /**
+     * Izinkan hanya navigasi http/https (dan about:blank internal).
+     * Semua skema non-http/https — termasuk snssdk*, tiktok://, intent://,
+     * market:// — diblokir agar tidak membuka aplikasi luar.
+     */
     private fun handleUrl(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
         val lower = url.lowercase()
+        if (lower == "about:blank") return false
         if (shouldBlockExternalUrl(lower)) return true
-        if (lower.startsWith("http://") || lower.startsWith("https://")) return false
-        // Skema custom lain (intent://, snssdk..., tiktok://, market://) diblokir.
-        return true
+        return !(lower.startsWith("http://") || lower.startsWith("https://"))
     }
 
     private fun shouldBlockExternalUrl(lowerUrl: String): Boolean {

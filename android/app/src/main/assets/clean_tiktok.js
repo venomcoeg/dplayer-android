@@ -17,6 +17,7 @@
   var lastSkipAt = 0;
   var cleanupTimer = null;
   var styleEl = null;
+  var lastCssText = '';
 
   var HIDE_SELECTORS = [
     '[data-e2e="nav-shop"]',
@@ -44,6 +45,26 @@
     '[class*="login-popup"]'
   ].join(',');
 
+  var MODAL_SELECTOR = [
+    '[role="dialog"]',
+    '[aria-modal="true"]',
+    '[data-e2e*="modal" i]',
+    '[data-e2e*="popup" i]',
+    '[data-e2e*="login" i]',
+    '[data-e2e*="open-app" i]',
+    '[data-e2e*="download-app" i]',
+    '[class*="Modal" i]',
+    '[class*="Popup" i]',
+    '[class*="Overlay" i]',
+    '[class*="Backdrop" i]',
+    '[class*="Dialog" i]',
+    '[class*="OpenApp" i]',
+    '[class*="DownloadApp" i]',
+    '[class*="LoginGuide" i]',
+    '[class*="login-modal" i]',
+    '[class*="login-popup" i]'
+  ].join(',');
+
   var FEED_SELECTOR = [
     '[data-e2e="recommend-list-item-container"]',
     '[data-e2e="feed-video"]',
@@ -68,8 +89,9 @@
   ].join(',');
 
   var AD_TEXT_PATTERN = /^(sponsored|bersponsor|promoted)$/i;
-  var OPEN_APP_PATTERN = /^(open app|buka aplikasi|get the app|download app|unduh aplikasi)$/i;
+  var OVERLAY_TEXT_PATTERN = /(get the full app experience|open tiktok|log in to tiktok|login to tiktok|open app|buka aplikasi|get the app|download app|unduh aplikasi|masuk ke tiktok)/i;
   var LOGIN_PROMPT_PATTERN = /(log\s*in to tiktok|login to tiktok|masuk ke tiktok|sign up to tiktok)/i;
+  var SCROLL_LOCK_CLASS_PATTERN = /^(modal-open|no-scroll|scroll-lock|overflow-hidden|lock-scroll|body-lock|freeze)$/i;
 
   function isLoginPage() {
     var path = (location.pathname || '').toLowerCase();
@@ -96,9 +118,14 @@
       }
     }
     // Jangan sembunyikan apa pun di halaman /login agar login manual aman.
-    styleEl.textContent = isLoginPage()
+    var css = isLoginPage()
       ? ''
-      : HIDE_SELECTORS + '{display:none !important;}';
+      : HIDE_SELECTORS + '{display:none !important;}\n' +
+        'html, body { overflow: auto !important; overflow-y: auto !important; }';
+    if (css !== lastCssText) {
+      styleEl.textContent = css;
+      lastCssText = css;
+    }
   }
 
   function hideElement(el) {
@@ -107,23 +134,139 @@
     el.style.setProperty('display', 'none', 'important');
   }
 
-  function hideIntrusiveOverlays() {
+  /** Jangan pernah menghapus root halaman atau kontainer yang memuat feed video. */
+  function isProtected(el) {
+    if (!el || el === document.body || el === document.documentElement ||
+        el === document.head || el.id === 'dtiktub-clean-style') {
+      return true;
+    }
+    if (typeof el.querySelector === 'function' && el.querySelector(FEED_SELECTOR)) {
+      return true;
+    }
+    return false;
+  }
+
+  function removeOverlay(el) {
+    if (isProtected(el) || !el.isConnected) return false;
+    if (typeof el.remove === 'function') {
+      el.remove();
+      return true;
+    }
+    if (el.parentNode) {
+      el.parentNode.removeChild(el);
+      return true;
+    }
+    return false;
+  }
+
+  function isDarkBackdrop(el) {
+    var style = window.getComputedStyle(el);
+    if (style.position !== 'fixed' && style.position !== 'absolute') return false;
+    var rect = el.getBoundingClientRect();
+    if (rect.width < window.innerWidth * 0.7 ||
+        rect.height < window.innerHeight * 0.7) {
+      return false;
+    }
+    var bg = style.backgroundColor || '';
+    var m = bg.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?/i);
+    if (m) {
+      var r = +m[1], g = +m[2], b = +m[3];
+      var a = m[4] === undefined ? 1 : +m[4];
+      if (a > 0.2 && r < 90 && g < 90 && b < 90) return true;
+    }
+    var z = parseInt(style.zIndex, 10);
+    if (/gradient/.test(style.backgroundImage || '') && !isNaN(z) && z > 10) {
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Hapus modal/overlay/dialog "Get the full app experience", "Open TikTok",
+   * "Log in to TikTok", serta backdrop gelap yang mengunci scroll.
+   */
+  function removeBlockingOverlays() {
     if (isLoginPage()) return;
 
     var textCandidates = document.querySelectorAll(
-      'button, a, [role="button"], [data-e2e*="app"], [data-e2e*="login"]'
+      'button, a, span, p, h1, h2, h3, [role="button"], [data-e2e], div'
     );
     for (var i = 0; i < textCandidates.length; i++) {
-      var el = textCandidates[i];
-      if (!isVisible(el)) continue;
-      var text = (el.textContent || '').trim();
-      if (OPEN_APP_PATTERN.test(text)) {
-        var banner = el.closest(
-          '[data-e2e], [role="dialog"], [class*="Banner"], [class*="Modal"], [class*="Popup"]'
-        ) || el;
-        hideElement(banner);
+      var node = textCandidates[i];
+      if (!node.isConnected || !isVisible(node)) continue;
+      var text = (node.textContent || '').trim();
+      if (!text || text.length > 400 || !OVERLAY_TEXT_PATTERN.test(text)) continue;
+
+      var container = node.closest(MODAL_SELECTOR);
+      if (!container) {
+        if (node.matches('button, a, [role="button"]')) {
+          container = node;
+        } else {
+          // Naik ke wrapper fixed/absolute terdekat bila popup tanpa class modal.
+          var anc = node.parentElement;
+          while (anc && anc !== document.body && !isProtected(anc)) {
+            var ancStyle = window.getComputedStyle(anc);
+            if (ancStyle.position === 'fixed' || ancStyle.position === 'absolute') {
+              container = anc;
+              break;
+            }
+            anc = anc.parentElement;
+          }
+        }
+      }
+      if (container) removeOverlay(container);
+    }
+
+    var backdrops = document.querySelectorAll(
+      MODAL_SELECTOR + ', [class*="backdrop" i], [class*="mask" i], [data-e2e*="backdrop" i]'
+    );
+    for (var j = 0; j < backdrops.length; j++) {
+      var el = backdrops[j];
+      if (!el.isConnected || !isVisible(el) || isProtected(el)) continue;
+      var style = window.getComputedStyle(el);
+      var rect = el.getBoundingClientRect();
+      var isFullOverlay = (style.position === 'fixed' || style.position === 'absolute') &&
+        rect.width >= window.innerWidth * 0.7 &&
+        rect.height >= window.innerHeight * 0.7;
+      var cls = (typeof el.className === 'string' ? el.className : '') + ' ' +
+        (el.getAttribute('data-e2e') || '') + ' ' +
+        (el.getAttribute('aria-label') || '');
+      if (isDarkBackdrop(el) ||
+          (isFullOverlay && /backdrop|overlay|mask|modal|popup|dialog/i.test(cls))) {
+        removeOverlay(el);
       }
     }
+  }
+
+  /** Pastikan body/html tidak pernah terkunci overflow/position oleh popup. */
+  function unlockScroll() {
+    var html = document.documentElement;
+    var body = document.body;
+    if (!html || !body) return;
+
+    [html, body].forEach(function (el) {
+      if (el.style.overflow !== 'auto') el.style.overflow = 'auto';
+      if (el.style.overflowY !== 'auto') el.style.overflowY = 'auto';
+
+      var style = window.getComputedStyle(el);
+      if (el.style.position === 'fixed' || style.position === 'fixed') {
+        el.style.removeProperty('position');
+        el.style.removeProperty('top');
+        el.style.removeProperty('left');
+        el.style.removeProperty('right');
+        el.style.removeProperty('bottom');
+      }
+      if (typeof el.className === 'string' && el.className) {
+        var kept = el.className.split(/\s+/).filter(function (c) {
+          return !SCROLL_LOCK_CLASS_PATTERN.test(c);
+        }).join(' ');
+        if (kept !== el.className) el.className = kept;
+      }
+    });
+  }
+
+  function hideIntrusiveOverlays() {
+    if (isLoginPage()) return;
 
     var dialogs = document.querySelectorAll(
       '[role="dialog"], [class*="Modal"], [class*="Popup"], [class*="login"]'
@@ -133,9 +276,9 @@
       if (!isVisible(dialog)) continue;
       var dialogText = (dialog.textContent || '').trim();
       if (LOGIN_PROMPT_PATTERN.test(dialogText) && dialogText.length < 600) {
-        // Pastikan yang disembunyikan hanya popup, bukan isi feed video.
+        // Pastikan yang dihapus hanya popup, bukan isi feed video.
         if (dialog.querySelector('input, form, [data-e2e*="login-form"]') || dialogText.length < 220) {
-          hideElement(dialog);
+          removeOverlay(dialog);
         }
       }
     }
@@ -242,6 +385,8 @@
   function cleanup() {
     cleanupTimer = null;
     applyCss();
+    unlockScroll();
+    removeBlockingOverlays();
     hideIntrusiveOverlays();
     checkSponsoredVideo();
   }
@@ -255,16 +400,18 @@
   window.__dTikTubRescan = scheduleCleanup;
 
   var observer = new MutationObserver(scheduleCleanup);
-  var root = document.body || document.documentElement;
+  var root = document.documentElement || document.body;
   observer.observe(root, {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ['class', 'data-e2e', 'aria-label']
+    attributeFilter: ['class', 'data-e2e', 'aria-label', 'aria-modal', 'style']
   });
 
   window.addEventListener('scroll', scheduleCleanup, { passive: true });
+  window.addEventListener('resize', scheduleCleanup);
   window.addEventListener('popstate', scheduleCleanup);
+  window.addEventListener('hashchange', scheduleCleanup);
 
   cleanup();
 })();
