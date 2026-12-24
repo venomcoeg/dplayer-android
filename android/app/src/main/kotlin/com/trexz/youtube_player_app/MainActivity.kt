@@ -12,6 +12,8 @@ import android.graphics.drawable.Icon
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Rational
 import android.view.View
 import android.view.ViewGroup
@@ -27,8 +29,10 @@ class MainActivity : FlutterActivity() {
         private const val SYSTEM_CHANNEL = "com.trexz.dplayer/system"
         private const val ACTION_PIP_TOGGLE = "com.trexz.youtube_player_app.PIP_TOGGLE_PLAYBACK"
         private const val PIP_TOGGLE_REQUEST_CODE = 1001
+        private const val PIP_ENTER_FALLBACK_MS = 1000L
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var pipChannel: MethodChannel? = null
     private var isPipAllowed = false
     private var isInPipMode = false
@@ -173,10 +177,14 @@ class MainActivity : FlutterActivity() {
             description,
             pendingIntent
         )
-        return PictureInPictureParams.Builder()
+        val builder = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(16, 9))
             .setActions(listOf(action))
-            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Android 12+: transisi otomatis ke PiP saat Home/swipe up.
+            builder.setAutoEnterEnabled(isPipAllowed)
+        }
+        return builder.build()
     }
 
     private fun enterPip(): Boolean {
@@ -188,7 +196,16 @@ class MainActivity : FlutterActivity() {
         }
         isEnteringPip = true
         // Pastikan WebView tetap aktif saat transisi ke PiP.
-        resumeWebViewPlayback()
+        try {
+            resumeWebViewPlayback()
+        } catch (e: Exception) {
+            // Abaikan error WebView saat transisi.
+        }
+        // Fallback: lepas kunci jika callback PiP tidak pernah datang.
+        mainHandler.postDelayed(
+            { isEnteringPip = false },
+            PIP_ENTER_FALLBACK_MS
+        )
         return try {
             val entered = enterPictureInPictureMode(buildPipParams())
             if (!entered) isEnteringPip = false
@@ -250,37 +267,53 @@ class MainActivity : FlutterActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipMode = isInPictureInPictureMode
+        // Selalu lepas kunci transisi, baik saat masuk maupun keluar PiP.
+        isEnteringPip = false
         if (isInPictureInPictureMode) {
-            isEnteringPip = false
             // Jangan jeda video di PiP: sentuhan ke WebView diblokir Android,
             // sehingga kontrol Play/Pause lewat RemoteAction native.
-            resumeWebViewPlayback()
+            try {
+                resumeWebViewPlayback()
+            } catch (e: Exception) {
+                // Abaikan error WebView saat transisi.
+            }
             updatePipActions()
         }
         // Beri tahu Flutter agar hanya pemutar video yang ditampilkan dan
         // playback tidak dijeda selama mode PiP.
-        pipChannel?.invokeMethod("pipModeChanged", isInPictureInPictureMode)
+        try {
+            pipChannel?.invokeMethod("pipModeChanged", isInPictureInPictureMode)
+        } catch (e: Exception) {
+            // Channel Flutter belum siap / sudah ditutup.
+        }
     }
 
     override fun onPause() {
+        super.onPause()
         // Saat masuk/berada di PiP jangan forward lifecycle inactive/paused
         // ke Flutter maupun platform view (bisa mem-pause WebView & timers).
-        if (!isInPipMode && !isEnteringPip) {
-            super.onPause()
-        } else {
-            resumeWebViewPlayback()
+        if (isInPipMode || isEnteringPip) {
+            try {
+                resumeWebViewPlayback()
+            } catch (e: Exception) {
+                // Abaikan error WebView saat transisi.
+            }
         }
     }
 
     override fun onStop() {
-        if (!isInPipMode && !isEnteringPip) {
-            super.onStop()
-        }
+        super.onStop()
     }
 
     override fun onResume() {
         super.onResume()
         if (!isInPipMode) isEnteringPip = false
-        if (isInPipMode) resumeWebViewPlayback()
+        if (isInPipMode) {
+            try {
+                resumeWebViewPlayback()
+            } catch (e: Exception) {
+                // Abaikan error WebView saat transisi.
+            }
+        }
     }
 }
