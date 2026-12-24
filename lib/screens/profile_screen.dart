@@ -20,6 +20,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final _history = HistoryService();
   List<VideoModel> _historyList = [];
   bool _loading = false;
+  bool _signInLoading = false;
 
   @override
   void initState() {
@@ -38,8 +39,34 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _signIn() async {
-    final account = await _auth.signIn();
-    if (account != null && mounted) setState(() {});
+    if (_signInLoading) return;
+    setState(() => _signInLoading = true);
+
+    try {
+      final account = await _auth.signIn();
+      if (!mounted) return;
+      if (account == null) {
+        _showLoginMessage('Login Google dibatalkan. Silakan coba lagi.');
+      } else {
+        setState(() {});
+      }
+    } on AuthServiceException catch (error) {
+      if (mounted) _showLoginMessage(error.message);
+    } catch (_) {
+      if (mounted) {
+        _showLoginMessage(
+          'Login Google gagal. Periksa koneksi dan konfigurasi Google Sign-In, lalu coba lagi.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _signInLoading = false);
+    }
+  }
+
+  void _showLoginMessage(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _signOut() async {
@@ -166,9 +193,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
         SizedBox(
           width: double.infinity,
           child: ElevatedButton.icon(
-            onPressed: _signIn,
-            icon: const Icon(Icons.login_rounded),
-            label: const Text('Login dengan Google'),
+            onPressed: _signInLoading ? null : _signIn,
+            icon: _signInLoading
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.login_rounded),
+            label: Text(
+              _signInLoading
+                  ? 'Menghubungkan ke Google...'
+                  : 'Login dengan Google',
+            ),
             style: ElevatedButton.styleFrom(
               backgroundColor: AppTheme.accent,
               foregroundColor: Colors.white,

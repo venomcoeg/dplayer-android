@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "914038934558",
+    "project_id": "dplayer-c54f1",
+    "storage_bucket": "dplayer-c54f1.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:914038934558:android:d8b927880936f8a9a7f20f",
+        "android_client_info": {
+          "package_name": "com.trexz.youtube_player_app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "914038934558-gspnbgfodoi4rg61b0heap8ovg4pabqg.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.trexz.youtube_player_app",
+            "certificate_hash": "91b5566ce8e5a6731d48ac038fc485a2d4b5a730"
+          }
+        },
+        {
+          "client_id": "914038934558-es2f00eif41c68gdk6majhofdjmlaunp.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAvrk6SPmkTZLMXv6jWhWAkHzmXdXxUVlg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "914038934558-es2f00eif41c68gdk6majhofdjmlaunp.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

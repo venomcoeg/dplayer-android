@@ -1,5 +1,6 @@
 import 'dart:ui' show ImageFilter;
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -23,7 +24,11 @@ void main() async {
       systemNavigationBarContrastEnforced: false,
     ),
   );
-  await AuthService().signInSilently();
+  try {
+    await AuthService().signInSilently();
+  } catch (error) {
+    debugPrint('Google session restore failed: $error');
+  }
   runApp(const MyApp());
 }
 
