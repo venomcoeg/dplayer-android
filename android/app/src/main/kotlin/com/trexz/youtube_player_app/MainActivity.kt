@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
+import android.graphics.drawable.Icon
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -148,7 +149,7 @@ class MainActivity : FlutterActivity() {
         val title = if (isPlaying) "Pause" else "Play"
         val description = if (isPlaying) "Jeda video" else "Putar video"
         val action = RemoteAction(
-            resources.getDrawable(icon, theme),
+            Icon.createWithResource(this, icon),
             title,
             description,
             pendingIntent
