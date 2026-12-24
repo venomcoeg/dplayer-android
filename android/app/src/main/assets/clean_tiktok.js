@@ -92,6 +92,30 @@
   var OVERLAY_TEXT_PATTERN = /(get the full app experience|open tiktok|log in to tiktok|login to tiktok|open app|buka aplikasi|get the app|download app|unduh aplikasi|masuk ke tiktok)/i;
   var LOGIN_PROMPT_PATTERN = /(log\s*in to tiktok|login to tiktok|masuk ke tiktok|sign up to tiktok)/i;
   var SCROLL_LOCK_CLASS_PATTERN = /^(modal-open|no-scroll|scroll-lock|overflow-hidden|lock-scroll|body-lock|freeze)$/i;
+  // Popup pembuka aplikasi yang selalu diburu oleh sapuan agresif 400ms.
+  var APP_OPEN_TEXT_PATTERN = /(get the full app experience|open tiktok)/i;
+  var AGGRESSIVE_MODAL_SELECTOR =
+    '[role="dialog"], [aria-modal="true"], [data-e2e*="modal" i]';
+
+  // Rule CSS yang langsung mematikan modal/overlay umum TikTok.
+  var MODAL_HIDE_CSS = [
+    '[data-e2e="modal-close-inner-button"]',
+    '[class*="DivModal"]',
+    '[class*="ModalMask"]',
+    '[class*="AppBanner"]'
+  ].join(',\n') +
+    ' {\n' +
+    '  display: none !important;\n' +
+    '  pointer-events: none !important;\n' +
+    '}';
+
+  // Scroll & touch selalu dilepas supaya feed tidak pernah terkunci.
+  var SCROLL_UNLOCK_CSS =
+    'html, body {\n' +
+    '  overflow-y: auto !important;\n' +
+    '  touch-action: pan-y !important;\n' +
+    '  position: static !important;\n' +
+    '}';
 
   function isLoginPage() {
     var path = (location.pathname || '').toLowerCase();
@@ -109,20 +133,24 @@
   }
 
   function applyCss() {
-    if (!styleEl) {
+    if (!styleEl || !styleEl.isConnected) {
       styleEl = document.getElementById('dtiktub-clean-style');
       if (!styleEl) {
         styleEl = document.createElement('style');
         styleEl.id = 'dtiktub-clean-style';
-        (document.head || document.documentElement).appendChild(styleEl);
       }
     }
-    // Jangan sembunyikan apa pun di halaman /login agar login manual aman.
-    var css = isLoginPage()
-      ? ''
-      : HIDE_SELECTORS + '{display:none !important;}\n' +
-        'html, body { overflow: auto !important; overflow-y: auto !important; }';
-    if (css !== lastCssText) {
+    if (!styleEl.isConnected) {
+      (document.head || document.documentElement).appendChild(styleEl);
+    }
+    // Scroll/touch selalu dilepas, termasuk di halaman /login.
+    var css = SCROLL_UNLOCK_CSS + '\n';
+    // Sembunyikan elemen lain hanya di luar /login agar login manual aman.
+    if (!isLoginPage()) {
+      css += HIDE_SELECTORS + '{display:none !important;}\n' + MODAL_HIDE_CSS + '\n';
+    }
+    // Terapkan ulang bila halaman mengubah/menghapus <style> kita.
+    if (css !== lastCssText || styleEl.textContent !== css) {
       styleEl.textContent = css;
       lastCssText = css;
     }
@@ -284,6 +312,46 @@
     }
   }
 
+  function hasInputField(el) {
+    return typeof el.querySelector === 'function' &&
+      !!el.querySelector('input, textarea, form, [contenteditable="true"]');
+  }
+
+  /**
+   * Sapuan agresif (dijalankan tiap 400ms oleh setInterval):
+   * 1. Hapus elemen apa pun ber-role="dialog", aria-modal="true", atau
+   *    data-e2e*="modal" yang terlihat (kecuali yang memuat form input).
+   * 2. Hapus div/section ber-position: fixed atau z-index tinggi yang memuat
+   *    teks "Get the full app experience" / "Open TikTok" / tombol "Open TikTok".
+   */
+  function aggressiveSweep() {
+    if (!document.body) return;
+
+    var modals = document.querySelectorAll(AGGRESSIVE_MODAL_SELECTOR);
+    for (var i = 0; i < modals.length; i++) {
+      var modal = modals[i];
+      if (!modal.isConnected || !isVisible(modal) || isProtected(modal)) continue;
+      if (hasInputField(modal)) continue; // biarkan dialog berisi form (login/komentar)
+      removeOverlay(modal);
+    }
+
+    var blocks = document.querySelectorAll('div, section');
+    for (var j = 0; j < blocks.length; j++) {
+      var block = blocks[j];
+      if (!block.isConnected || isProtected(block)) continue;
+      var text = (block.textContent || '').trim();
+      if (!text || text.length > 500 || !APP_OPEN_TEXT_PATTERN.test(text)) continue;
+      var style = window.getComputedStyle(block);
+      var fixed = style.position === 'fixed';
+      var z = parseInt(style.zIndex, 10);
+      var highZ = !isNaN(z) && z >= 1000;
+      if (!fixed && !highZ) continue;
+      if (!isVisible(block)) continue;
+      if (hasInputField(block)) continue;
+      removeOverlay(block);
+    }
+  }
+
   function getFeedItems() {
     var nodes = document.querySelectorAll(FEED_SELECTOR);
     var items = [];
@@ -382,13 +450,18 @@
     if (indicator) skipAd(indicator);
   }
 
-  function cleanup() {
-    cleanupTimer = null;
+  function sweep() {
     applyCss();
     unlockScroll();
     removeBlockingOverlays();
     hideIntrusiveOverlays();
+    aggressiveSweep();
     checkSponsoredVideo();
+  }
+
+  function cleanup() {
+    cleanupTimer = null;
+    sweep();
   }
 
   function scheduleCleanup() {
@@ -412,6 +485,10 @@
   window.addEventListener('resize', scheduleCleanup);
   window.addEventListener('popstate', scheduleCleanup);
   window.addEventListener('hashchange', scheduleCleanup);
+
+  // Sapuan agresif berjangka: 400ms sekali, tetap jalan walau tidak ada
+  // mutasi DOM sehingga popup "Open TikTok" dan kunci scroll cepat hilang.
+  window.setInterval(sweep, 400);
 
   cleanup();
 })();

@@ -38,11 +38,12 @@ class TikTokActivity : Activity() {
         private const val MENU_REFRESH = 1
         private const val MENU_TOGGLE_AUTO_SKIP = 2
         private const val MENU_LOGIN = 3
-        // User-Agent mobile Chrome standar (tanpa penanda "wv"/WebView) agar
-        // TikTok tidak memicu alur "Open App" / intent snssdk secara agresif.
-        private const val FALLBACK_MOBILE_UA =
-            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 " +
-                "(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+        // Desktop Chrome UA standar (tanpa penanda "wv"/WebView dan tanpa
+        // "Mobile"): TikTok versi desktop tidak memicu overlay
+        // "Get the full app experience" / "Open TikTok" seperti versi mobile.
+        private const val FALLBACK_DESKTOP_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     }
 
     private lateinit var webView: WebView
@@ -115,6 +116,8 @@ class TikTokActivity : Activity() {
         wv.setBackgroundColor(Color.BLACK)
         wv.settings.apply {
             javaScriptEnabled = true
+            // Dibutuhkan agar skrip pembersih & penyimpanan TikTok tetap jalan
+            // di dalam WebView (localStorage/IndexedDB).
             domStorageEnabled = true
             @Suppress("DEPRECATION")
             databaseEnabled = true
@@ -122,8 +125,7 @@ class TikTokActivity : Activity() {
             cacheMode = WebSettings.LOAD_DEFAULT
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
-            userAgentString = (WebSettings.getDefaultUserAgent(this@TikTokActivity) ?: FALLBACK_MOBILE_UA)
-                .replace("; wv", "")
+            userAgentString = desktopUserAgent()
         }
 
         CookieManager.getInstance().apply {
@@ -142,6 +144,13 @@ class TikTokActivity : Activity() {
                 view: WebView?,
                 url: String?
             ): Boolean = handleUrl(url)
+
+            // Injeksi paling awal: sebelum parser selesai, agar pengamat DOM
+            // sudah aktif begitu body terbentuk dan overlay belum sempat muncul.
+            override fun onPageStarted(view: WebView?, url: String?) {
+                super.onPageStarted(view, url)
+                injectCleanScript()
+            }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
@@ -165,9 +174,25 @@ class TikTokActivity : Activity() {
                 progressBar.progress = newProgress
                 progressBar.visibility =
                     if (newProgress >= 100) View.GONE else View.VISIBLE
+                // Injeksi ulang di tengah pemuatan (progress >= 30) supaya
+                // skrip aktif sebelum halaman selesai dan overlay sempat terkunci.
+                if (newProgress >= 30) injectCleanScript()
             }
         }
         return wv
+    }
+
+    /**
+     * Desktop Chrome UA standar: memakai UA default perangkat bila sudah
+     * Desktop, atau [FALLBACK_DESKTOP_UA] bila UA default bertanda "Mobile".
+     */
+    private fun desktopUserAgent(): String {
+        val default = WebSettings.getDefaultUserAgent(this)
+        return if (!default.isNullOrEmpty() && !default.contains(" Mobile ")) {
+            default.replace("; wv", "")
+        } else {
+            FALLBACK_DESKTOP_UA
+        }
     }
 
     private fun buildFloatingButton(): TextView {
