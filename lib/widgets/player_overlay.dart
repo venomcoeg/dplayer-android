@@ -86,7 +86,7 @@ class _PlayerOverlayState extends State<PlayerOverlay>
     if (_pipService.isInPip.value) {
       // Keep playback alive through the PiP transition and sync the icon.
       _session.resumePlaybackIfNeeded();
-      _pipService.syncPlaying(_session.isPlaying);
+      _pipService.syncPlaying(_session.isPlaying, title: _session.video?.title);
     }
     if (mounted) setState(() {});
   }

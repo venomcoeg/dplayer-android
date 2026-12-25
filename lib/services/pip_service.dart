@@ -1,10 +1,10 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// Tracks the Android Picture-in-Picture state and commands the PiP window.
+/// Bridges PiP and Android system media controls to the Flutter player.
 ///
-/// MainActivity reports every PiP transition and native RemoteAction tap over
-/// the `com.trexz.dplayer/pip` method channel.
+/// MainActivity reports PiP transitions and media actions over the
+/// `com.trexz.dplayer/pip` method channel.
 class PipService {
   PipService._() {
     _channel.setMethodCallHandler(_handleCall);
@@ -17,11 +17,17 @@ class PipService {
   /// True while the activity is shown inside the PiP window.
   final ValueNotifier<bool> isInPip = ValueNotifier<bool>(false);
 
-  /// Called when the user taps the native PiP Play/Pause RemoteAction.
-  /// VideoSession handles it by toggling playVideo() / pauseVideo().
+  /// Native PiP action toggles playback; system media actions are routed
+  /// individually so Play and Pause keep their intended semantics.
   VoidCallback? onPlaybackToggle;
+  VoidCallback? onPlaybackPlay;
+  VoidCallback? onPlaybackPause;
+  VoidCallback? onPlaybackNext;
+  VoidCallback? onPlaybackPrevious;
+  VoidCallback? onPlaybackStop;
 
   bool _isPlaying = false;
+  String? _videoTitle;
 
   Future<void> _handleCall(MethodCall call) async {
     switch (call.method) {
@@ -30,6 +36,25 @@ class PipService {
         break;
       case 'pipTogglePlayback':
         onPlaybackToggle?.call();
+        break;
+      case 'mediaPlaybackAction':
+        switch (call.arguments as String?) {
+          case 'play':
+            onPlaybackPlay?.call();
+            break;
+          case 'pause':
+            onPlaybackPause?.call();
+            break;
+          case 'next':
+            onPlaybackNext?.call();
+            break;
+          case 'previous':
+            onPlaybackPrevious?.call();
+            break;
+          case 'stop':
+            onPlaybackStop?.call();
+            break;
+        }
         break;
     }
   }
@@ -57,26 +82,34 @@ class PipService {
     }
   }
 
-  /// Keeps the native PiP RemoteAction icon (Play <-> Pause) in sync.
-  Future<void> setPlaying(bool playing) async {
-    if (_isPlaying == playing) return;
+  /// Keeps the native PiP action and Android media session in sync.
+  Future<void> setPlaying(bool playing, {String? title}) async {
+    if (_isPlaying == playing && (title == null || _videoTitle == title)) return;
     _isPlaying = playing;
+    if (title != null) _videoTitle = title;
     try {
-      await _channel.invokeMethod('updatePipPlayback', {'playing': playing});
+      await _channel.invokeMethod('updatePipPlayback', {
+        'playing': playing,
+        'title': _videoTitle,
+      });
     } on PlatformException {
-      // PiP not available on this device/platform.
+      // PiP/media session not available on this device/platform.
     } on MissingPluginException {
       // Not running on Android.
     }
   }
 
-  /// Forces a playback-state sync to native, e.g. when entering PiP.
-  Future<void> syncPlaying(bool playing) async {
+  /// Forces a playback/title sync to native, e.g. when opening a video.
+  Future<void> syncPlaying(bool playing, {String? title}) async {
     _isPlaying = playing;
+    if (title != null) _videoTitle = title;
     try {
-      await _channel.invokeMethod('updatePipPlayback', {'playing': playing});
+      await _channel.invokeMethod('updatePipPlayback', {
+        'playing': playing,
+        'title': _videoTitle,
+      });
     } on PlatformException {
-      // PiP not available on this device/platform.
+      // PiP/media session not available on this device/platform.
     } on MissingPluginException {
       // Not running on Android.
     }

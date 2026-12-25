@@ -1,5 +1,6 @@
 package com.trexz.youtube_player_app
 
+import android.Manifest
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
@@ -28,9 +29,12 @@ class MainActivity : FlutterActivity() {
         private const val PIP_CHANNEL = "com.trexz.dplayer/pip"
         private const val SYSTEM_CHANNEL = "com.trexz.dplayer/system"
         private const val ACTION_PIP_TOGGLE = "com.trexz.youtube_player_app.PIP_TOGGLE_PLAYBACK"
+        const val ACTION_MEDIA_SESSION_COMMAND = "com.trexz.youtube_player_app.MEDIA_SESSION_COMMAND"
+        const val EXTRA_MEDIA_COMMAND = "media_command"
         private const val PIP_TOGGLE_REQUEST_CODE = 1001
         private const val PIP_ENTER_FALLBACK_MS = 1000L
         private const val BACKGROUND_VISIBILITY_INTERVAL_MS = 1500L
+        private const val NOTIFICATION_PERMISSION_REQUEST_CODE = 1002
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -39,9 +43,11 @@ class MainActivity : FlutterActivity() {
     private var isInPipMode = false
     private var isEnteringPip = false
     private var isPlaying = false
+    private var videoTitle = "dPlayer"
     private var isActivityInForeground = false
     private var backgroundPlaybackServiceStarted = false
     private var backgroundVisibilityOverride = false
+    private var notificationPermissionRequested = false
     private var receiverRegistered = false
 
     private val backgroundVisibilityRunnable = object : Runnable {
@@ -56,8 +62,14 @@ class MainActivity : FlutterActivity() {
     /// playVideo() / pauseVideo() on the YouTube player controller.
     private val pipToggleReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != ACTION_PIP_TOGGLE) return
-            pipChannel?.invokeMethod("pipTogglePlayback", null)
+            val receivedIntent = intent ?: return
+            when (receivedIntent.action) {
+                ACTION_PIP_TOGGLE -> pipChannel?.invokeMethod("pipTogglePlayback", null)
+                ACTION_MEDIA_SESSION_COMMAND -> {
+                    val command = receivedIntent.getStringExtra(EXTRA_MEDIA_COMMAND) ?: return
+                    pipChannel?.invokeMethod("mediaPlaybackAction", command)
+                }
+            }
         }
     }
 
@@ -70,7 +82,9 @@ class MainActivity : FlutterActivity() {
         // Hindari registrasi ganda yang bisa membuat receiver bocor.
         if (receiverRegistered) return
         try {
-            val filter = IntentFilter(ACTION_PIP_TOGGLE)
+            val filter = IntentFilter(ACTION_PIP_TOGGLE).apply {
+                addAction(ACTION_MEDIA_SESSION_COMMAND)
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 registerReceiver(pipToggleReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
             } else {
@@ -85,6 +99,7 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         isActivityInForeground = false
         isPlaying = false
+        isPipAllowed = false
         syncBackgroundPlaybackState()
         mainHandler.removeCallbacks(backgroundVisibilityRunnable)
         if (receiverRegistered) {
@@ -118,6 +133,8 @@ class MainActivity : FlutterActivity() {
                 // wanted, i.e. whether a video is currently loaded.
                 "setPipAllowed" -> {
                     isPipAllowed = call.argument<Boolean>("allowed") ?: false
+                    if (isPipAllowed) requestMediaNotificationPermission()
+                    syncBackgroundPlaybackState()
                     updatePipParams()
                     result.success(true)
                 }
@@ -125,6 +142,9 @@ class MainActivity : FlutterActivity() {
                 // action icon stay in sync with actual playback.
                 "updatePipPlayback" -> {
                     isPlaying = call.argument<Boolean>("playing") ?: false
+                    call.argument<String>("title")
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { videoTitle = it }
                     syncBackgroundPlaybackState()
                     updatePipParams()
                     result.success(true)
@@ -170,8 +190,22 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun requestMediaNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED || notificationPermissionRequested
+        ) {
+            return
+        }
+        notificationPermissionRequested = true
+        requestPermissions(
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            NOTIFICATION_PERMISSION_REQUEST_CODE,
+        )
+    }
+
     private fun syncBackgroundPlaybackState() {
-        val shouldRunInBackground = isPlaying &&
+        val shouldRunInBackground = isPipAllowed &&
             !isActivityInForeground &&
             !isInPipMode &&
             !isEnteringPip &&
@@ -179,16 +213,25 @@ class MainActivity : FlutterActivity() {
             !isDestroyed
 
         if (shouldRunInBackground) {
-            startBackgroundPlaybackService()
+            if (backgroundPlaybackServiceStarted) {
+                updateBackgroundPlaybackService()
+            } else {
+                startBackgroundPlaybackService()
+            }
         } else {
             stopBackgroundPlaybackService()
         }
-        setBackgroundVisibilityOverride(shouldRunInBackground)
+        setBackgroundVisibilityOverride(shouldRunInBackground && isPlaying)
     }
 
+    private fun backgroundPlaybackIntent(action: String): Intent =
+        Intent(this, MediaPlaybackService::class.java)
+            .setAction(action)
+            .putExtra(MediaPlaybackService.EXTRA_PLAYING, isPlaying)
+            .putExtra(MediaPlaybackService.EXTRA_TITLE, videoTitle)
+
     private fun startBackgroundPlaybackService() {
-        if (backgroundPlaybackServiceStarted) return
-        val serviceIntent = Intent(this, MediaPlaybackService::class.java)
+        val serviceIntent = backgroundPlaybackIntent(MediaPlaybackService.ACTION_UPDATE_STATE)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(serviceIntent)
@@ -199,6 +242,14 @@ class MainActivity : FlutterActivity() {
         } catch (_: Exception) {
             // Jangan crash Activity jika Android menolak start foreground service.
             backgroundPlaybackServiceStarted = false
+        }
+    }
+
+    private fun updateBackgroundPlaybackService() {
+        try {
+            startService(backgroundPlaybackIntent(MediaPlaybackService.ACTION_UPDATE_STATE))
+        } catch (_: Exception) {
+            // Service mungkin sedang dihentikan sistem.
         }
     }
 
@@ -440,9 +491,11 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onPause() {
-        super.onPause()
+        // Start the foreground service before super.onPause() drops the app's
+        // foreground status, avoiding Android's background-start restriction.
         isActivityInForeground = false
         syncBackgroundPlaybackState()
+        super.onPause()
         // WebView dapat menjeda media saat Activity masuk background, bahkan
         // tanpa PiP. Pertahankan audio/video jika playback memang sedang jalan.
         if (isPlaying || isInPipMode || isEnteringPip) {

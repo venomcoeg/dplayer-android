@@ -14,8 +14,13 @@ import 'pip_service.dart';
 /// it into the in-app mini player without interrupting playback.
 class VideoSession extends ChangeNotifier {
   VideoSession._() {
-    // Native PiP Play/Pause RemoteAction taps arrive through PipService.
+    // Native PiP and system media actions are routed through PipService.
     _pip.onPlaybackToggle = togglePlayback;
+    _pip.onPlaybackPlay = play;
+    _pip.onPlaybackPause = pause;
+    _pip.onPlaybackNext = next;
+    _pip.onPlaybackPrevious = previous;
+    _pip.onPlaybackStop = close;
   }
   static final VideoSession instance = VideoSession._();
 
@@ -74,20 +79,20 @@ class VideoSession extends ChangeNotifier {
     );
     _controller = controller;
     _bindPlaybackStream(controller);
-    _pip.syncPlaying(false);
+    _pip.syncPlaying(false, title: video.title);
     _playWhenReady(controller);
     _expanded = true;
     _history.addToHistory(video);
     notifyListeners();
   }
 
-  /// Mirrors playback state to Android so the PiP RemoteAction icon flips.
+  /// Mirrors playback state and current title to Android media controls.
   void _bindPlaybackStream(YoutubePlayerController controller) {
     _cancelPlaybackSubscription();
     _playbackSubscription = controller.stream.listen((value) {
       if (!identical(_controller, controller)) return;
       final playing = value.playerState == PlayerState.playing;
-      _pip.setPlaying(playing);
+      _pip.setPlaying(playing, title: _video?.title);
       if (playing) _wasPlayingBeforeLifecycle = false;
     });
   }
