@@ -63,11 +63,20 @@ class MainActivity : FlutterActivity() {
     private val pipToggleReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val receivedIntent = intent ?: return
-            when (receivedIntent.action) {
-                ACTION_PIP_TOGGLE -> pipChannel?.invokeMethod("pipTogglePlayback", null)
-                ACTION_MEDIA_SESSION_COMMAND -> {
-                    val command = receivedIntent.getStringExtra(EXTRA_MEDIA_COMMAND) ?: return
-                    pipChannel?.invokeMethod("mediaPlaybackAction", command)
+            mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                val channel = pipChannel ?: return@post
+                try {
+                    when (receivedIntent.action) {
+                        ACTION_PIP_TOGGLE -> channel.invokeMethod("pipTogglePlayback", null)
+                        ACTION_MEDIA_SESSION_COMMAND -> {
+                            val command = receivedIntent.getStringExtra(EXTRA_MEDIA_COMMAND)
+                                ?: return@post
+                            channel.invokeMethod("mediaPlaybackAction", command)
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Flutter engine/channel may already be detached.
                 }
             }
         }
@@ -110,6 +119,12 @@ class MainActivity : FlutterActivity() {
             }
             receiverRegistered = false
         }
+        try {
+            pipChannel?.setMethodCallHandler(null)
+        } catch (_: Exception) {
+            // Flutter engine may already be detached.
+        }
+        pipChannel = null
         super.onDestroy()
     }
 
@@ -239,8 +254,13 @@ class MainActivity : FlutterActivity() {
                 startService(serviceIntent)
             }
             backgroundPlaybackServiceStarted = true
+        } catch (_: SecurityException) {
+            backgroundPlaybackServiceStarted = false
+        } catch (_: IllegalStateException) {
+            // Menangkap ForegroundServiceStartNotAllowedException (Android 12+).
+            backgroundPlaybackServiceStarted = false
         } catch (_: Exception) {
-            // Jangan crash Activity jika Android menolak start foreground service.
+            // Service startup errors must not crash the Activity.
             backgroundPlaybackServiceStarted = false
         }
     }
@@ -248,8 +268,15 @@ class MainActivity : FlutterActivity() {
     private fun updateBackgroundPlaybackService() {
         try {
             startService(backgroundPlaybackIntent(MediaPlaybackService.ACTION_UPDATE_STATE))
+        } catch (_: SecurityException) {
+            // Service update may be rejected by system policy.
+            backgroundPlaybackServiceStarted = false
+        } catch (_: IllegalStateException) {
+            // Service may already be stopping.
+            backgroundPlaybackServiceStarted = false
         } catch (_: Exception) {
-            // Service mungkin sedang dihentikan sistem.
+            // Service may already be stopping.
+            backgroundPlaybackServiceStarted = false
         }
     }
 

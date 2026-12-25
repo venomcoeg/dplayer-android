@@ -13,7 +13,9 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 
 class MediaPlaybackService : Service() {
@@ -32,16 +34,31 @@ class MediaPlaybackService : Service() {
         const val EXTRA_TITLE = "title"
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
     private var mediaSession: MediaSession? = null
     private var isPlaying = false
     private var title = "dPlayer"
     private var isForeground = false
+    private var serviceDestroyed = false
 
     override fun onCreate() {
         super.onCreate()
-        createNotificationChannel()
-        createMediaSession()
+        try {
+            createNotificationChannel()
+        } catch (_: Exception) {
+            // Notification channel failure must not crash the app process.
+        }
+        try {
+            createMediaSession()
+        } catch (_: Exception) {
+            try {
+                mediaSession?.release()
+            } catch (_: Exception) {
+                // Ignore partial MediaSession initialization failure.
+            }
+            mediaSession = null
+        }
     }
 
     private fun createMediaSession() {
@@ -56,7 +73,7 @@ class MediaPlaybackService : Service() {
                 override fun onStop() = sendMediaCommand("stop")
                 override fun onSkipToNext() = sendMediaCommand("next")
                 override fun onSkipToPrevious() = sendMediaCommand("previous")
-            })
+            }, mainHandler)
             setSessionActivity(createOpenAppPendingIntent())
             isActive = true
         }
@@ -66,8 +83,12 @@ class MediaPlaybackService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_TOGGLE_PLAYBACK -> {
-                if (isPlaying) mediaSession?.controller?.transportControls?.pause()
-                else mediaSession?.controller?.transportControls?.play()
+                try {
+                    if (isPlaying) mediaSession?.controller?.transportControls?.pause()
+                    else mediaSession?.controller?.transportControls?.play()
+                } catch (_: Exception) {
+                    // Session bisa sedang dihentikan ketika PendingIntent diproses.
+                }
                 return START_NOT_STICKY
             }
             ACTION_STOP_PLAYBACK -> {
@@ -80,9 +101,12 @@ class MediaPlaybackService : Service() {
                 updateMediaSession()
                 if (isForeground) {
                     updateForegroundNotification()
-                } else {
-                    startAsForeground()
+                } else if (startAsForeground()) {
                     isForeground = true
+                } else {
+                    releaseWakeLock()
+                    stopSelf(startId)
+                    return START_NOT_STICKY
                 }
                 updateWakeLock()
                 return START_NOT_STICKY
@@ -91,7 +115,11 @@ class MediaPlaybackService : Service() {
 
         updateFromIntent(intent)
         updateMediaSession()
-        startAsForeground()
+        if (!startAsForeground()) {
+            releaseWakeLock()
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         isForeground = true
         updateWakeLock()
         return START_NOT_STICKY
@@ -107,56 +135,93 @@ class MediaPlaybackService : Service() {
 
     private fun updateMediaSession() {
         val session = mediaSession ?: return
-        session.isActive = true
-        session.setMetadata(
-            MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, title)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, "Background Play")
-                .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, "Background Play")
-                .build(),
-        )
+        try {
+            session.isActive = true
+            session.setMetadata(
+                MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                    .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, title)
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, "Background Play")
+                    .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, "Background Play")
+                    .build(),
+            )
 
-        val actions = PlaybackState.ACTION_PLAY or
-            PlaybackState.ACTION_PAUSE or
-            PlaybackState.ACTION_PLAY_PAUSE or
-            PlaybackState.ACTION_STOP or
-            PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-            PlaybackState.ACTION_SKIP_TO_NEXT
-        val state = if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
-        session.setPlaybackState(
-            PlaybackState.Builder()
-                .setActions(actions)
-                .setState(state, PlaybackState.PLAYBACK_POSITION_UNKNOWN, if (isPlaying) 1f else 0f)
-                .build(),
-        )
+            val actions = PlaybackState.ACTION_PLAY or
+                PlaybackState.ACTION_PAUSE or
+                PlaybackState.ACTION_PLAY_PAUSE or
+                PlaybackState.ACTION_STOP or
+                PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                PlaybackState.ACTION_SKIP_TO_NEXT
+            val state = if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
+            session.setPlaybackState(
+                PlaybackState.Builder()
+                    .setActions(actions)
+                    .setState(
+                        state,
+                        PlaybackState.PLAYBACK_POSITION_UNKNOWN,
+                        if (isPlaying) 1f else 0f,
+                    )
+                    .build(),
+            )
+        } catch (_: Exception) {
+            // Session may already have been released while an update was queued.
+        }
     }
 
     private fun sendMediaCommand(command: String) {
-        sendBroadcast(
-            Intent(MainActivity.ACTION_MEDIA_SESSION_COMMAND)
-                .setPackage(packageName)
-                .putExtra(MainActivity.EXTRA_MEDIA_COMMAND, command),
-        )
+        val dispatch = Runnable {
+            if (serviceDestroyed) return@Runnable
+            try {
+                applicationContext.sendBroadcast(
+                    Intent(MainActivity.ACTION_MEDIA_SESSION_COMMAND)
+                        .setPackage(packageName)
+                        .putExtra(MainActivity.EXTRA_MEDIA_COMMAND, command),
+                )
+            } catch (_: Exception) {
+                // Activity/receiver mungkin sudah tidak aktif saat callback datang.
+            }
+        }
+        try {
+            if (Looper.myLooper() == Looper.getMainLooper()) dispatch.run()
+            else mainHandler.post(dispatch)
+        } catch (_: Exception) {
+            // Main looper/service may be tearing down.
+        }
     }
 
-    private fun startAsForeground() {
-        val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+    private fun startAsForeground(): Boolean {
+        return try {
+            val notification = buildNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            true
+        } catch (_: SecurityException) {
+            // Izin atau deklarasi service mungkin tidak tersedia pada perangkat.
+            false
+        } catch (_: IllegalStateException) {
+            // Termasuk ForegroundServiceStartNotAllowedException di Android 12+.
+            false
+        } catch (_: Exception) {
+            // Hindari crash jika notification atau foreground start gagal.
+            false
         }
     }
 
     private fun updateForegroundNotification() {
-        val notification = buildNotification()
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(NOTIFICATION_ID, notification)
+        try {
+            val notification = buildNotification()
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.notify(NOTIFICATION_ID, notification)
+        } catch (_: Exception) {
+            // Notification update failure should not take down playback.
+        }
     }
 
     private fun createOpenAppPendingIntent(): PendingIntent {
@@ -263,36 +328,59 @@ class MediaPlaybackService : Service() {
     }
 
     private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
-        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = powerManager.newWakeLock(
-            PowerManager.PARTIAL_WAKE_LOCK,
-            "$packageName:MediaPlayback",
-        ).apply {
-            setReferenceCounted(false)
-            acquire()
+        try {
+            if (wakeLock?.isHeld == true) return
+            val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = powerManager.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "$packageName:MediaPlayback",
+            ).apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (_: SecurityException) {
+            wakeLock = null
+        } catch (_: Exception) {
+            // WakeLock failure should not crash the media service.
+            wakeLock = null
         }
     }
 
     private fun releaseWakeLock() {
-        wakeLock?.let { lock ->
-            if (lock.isHeld) lock.release()
+        try {
+            wakeLock?.let { lock ->
+                if (lock.isHeld) lock.release()
+            }
+        } catch (_: Exception) {
+            // The lock can already have been released by the system.
+        } finally {
+            wakeLock = null
         }
-        wakeLock = null
     }
 
     override fun onDestroy() {
+        serviceDestroyed = true
+        mainHandler.removeCallbacksAndMessages(null)
         releaseWakeLock()
-        mediaSession?.run {
-            isActive = false
-            release()
+        try {
+            mediaSession?.run {
+                setCallback(null)
+                isActive = false
+                release()
+            }
+        } catch (_: Exception) {
+            // Session may already have been released.
         }
         mediaSession = null
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } else {
-            @Suppress("DEPRECATION")
-            stopForeground(true)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Exception) {
+            // Foreground state may already have been cleared by Android.
         }
         super.onDestroy()
     }

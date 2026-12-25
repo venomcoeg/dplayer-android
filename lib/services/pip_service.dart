@@ -30,32 +30,36 @@ class PipService {
   String? _videoTitle;
 
   Future<void> _handleCall(MethodCall call) async {
-    switch (call.method) {
-      case 'pipModeChanged':
-        isInPip.value = call.arguments == true;
-        break;
-      case 'pipTogglePlayback':
-        onPlaybackToggle?.call();
-        break;
-      case 'mediaPlaybackAction':
-        switch (call.arguments as String?) {
-          case 'play':
-            onPlaybackPlay?.call();
-            break;
-          case 'pause':
-            onPlaybackPause?.call();
-            break;
-          case 'next':
-            onPlaybackNext?.call();
-            break;
-          case 'previous':
-            onPlaybackPrevious?.call();
-            break;
-          case 'stop':
-            onPlaybackStop?.call();
-            break;
-        }
-        break;
+    try {
+      switch (call.method) {
+        case 'pipModeChanged':
+          isInPip.value = call.arguments == true;
+          break;
+        case 'pipTogglePlayback':
+          onPlaybackToggle?.call();
+          break;
+        case 'mediaPlaybackAction':
+          switch (call.arguments as String?) {
+            case 'play':
+              onPlaybackPlay?.call();
+              break;
+            case 'pause':
+              onPlaybackPause?.call();
+              break;
+            case 'next':
+              onPlaybackNext?.call();
+              break;
+            case 'previous':
+              onPlaybackPrevious?.call();
+              break;
+            case 'stop':
+              onPlaybackStop?.call();
+              break;
+          }
+          break;
+      }
+    } catch (_) {
+      // Player controller may be closing while a system media action arrives.
     }
   }
 
