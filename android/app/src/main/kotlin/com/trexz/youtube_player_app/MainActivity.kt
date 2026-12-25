@@ -109,8 +109,18 @@ class MainActivity : FlutterActivity() {
                             syncBackgroundPlaybackState()
                             updatePipParams()
                             channel?.invokeMethod("mediaPlaybackAction", state)
-                            if (command == "play") resumeWebViewVideoFallback()
-                            else cancelWebViewVideoFallback()
+                            // In the background the native background-audio
+                            // service handles Play; never wake the WebView
+                            // there (it would double-play or be blocked).
+                            if (command == "play") {
+                                if (isActivityInForeground || isInPipMode) {
+                                    resumeWebViewVideoFallback()
+                                } else {
+                                    cancelWebViewVideoFallback()
+                                }
+                            } else {
+                                cancelWebViewVideoFallback()
+                            }
                         }
                     }
                 } catch (_: Exception) {
@@ -205,6 +215,21 @@ class MainActivity : FlutterActivity() {
                     persistPlaybackState(call.arguments as? Map<*, *>)
                     if (backgroundPlaybackServiceStarted && isPlaying) {
                         updateBackgroundPlaybackService()
+                    }
+                    result.success(true)
+                }
+                "saveAudioPosition" -> {
+                    val positionMs = (call.argument<Number>("positionMs") ?: 0)
+                        .toLong().coerceAtLeast(0L)
+                    try {
+                        getSharedPreferences(
+                            MediaPlaybackService.PREFS_NAME,
+                            Context.MODE_PRIVATE,
+                        ).edit()
+                            .putLong(MediaPlaybackService.KEY_LAST_POSITION_MS, positionMs)
+                            .apply()
+                    } catch (_: Exception) {
+                        // Position persistence failure must not crash playback.
                     }
                     result.success(true)
                 }

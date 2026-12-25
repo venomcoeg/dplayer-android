@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:youtube_player_flutter/youtube_player_flutter.dart';
 
 import '../models/video_model.dart';
+import 'background_audio_service.dart';
 import 'history_service.dart';
 import 'pip_service.dart';
 
@@ -26,6 +27,7 @@ class VideoSession extends ChangeNotifier {
 
   final _history = HistoryService();
   final _pip = PipService.instance;
+  final _backgroundAudio = BackgroundAudioService.instance;
 
   VideoModel? _video;
   YoutubePlayerController? _controller;
@@ -37,6 +39,9 @@ class VideoSession extends ChangeNotifier {
   int _index = 0;
   bool _expanded = false;
   bool _wasPlayingBeforeLifecycle = false;
+  bool _usingBackgroundAudio = false;
+  bool _isAppInBackground = false;
+  int _handoffGeneration = 0;
 
   VideoModel? get video => _video;
   YoutubePlayerController? get controller => _controller;
@@ -56,6 +61,12 @@ class VideoSession extends ChangeNotifier {
     int startAtMs = 0,
   }) {
     if (queue != null) _queue = queue;
+
+    if (_usingBackgroundAudio) {
+      _handoffGeneration++;
+      _usingBackgroundAudio = false;
+      unawaited(_backgroundAudio.stop());
+    }
 
     if (_video?.id == video.id && _controller != null) {
       _expanded = true;
@@ -109,6 +120,9 @@ class VideoSession extends ChangeNotifier {
     _playbackSubscription = controller.stream.listen((value) {
       if (!identical(_controller, controller)) return;
       final playing = value.playerState == PlayerState.playing;
+      // While native background audio owns playback the WebView is paused on
+      // purpose; don't overwrite the media session/notification with that.
+      if (_usingBackgroundAudio) return;
       final video = _video;
       if (video != null) {
         _pip.setPlaying(
@@ -135,7 +149,8 @@ class VideoSession extends ChangeNotifier {
     if (video == null ||
         !identical(_controller, controller) ||
         !controller.value.isReady ||
-        _pendingInitialPositionMs > 0) {
+        _pendingInitialPositionMs > 0 ||
+        _usingBackgroundAudio) {
       return;
     }
     final positionMs = (controller.currentTime * 1000).round().clamp(0, 1 << 62).toInt();
@@ -150,19 +165,22 @@ class VideoSession extends ChangeNotifier {
   }
 
   Future<void> resumeFromMediaControl(Map<String, dynamic>? state) async {
+    // Control-center Play while the app is in the background must resume the
+    // native audio player directly, without reopening/bringing back WebView.
+    if (_isAppInBackground || _usingBackgroundAudio) {
+      await _resumeBackgroundFromMediaControl(state);
+      return;
+    }
     if (isActive) {
       play();
       return;
     }
 
-    final videoId = state?['lastVideoId']?.toString() ?? '';
+    final videoId = state?['lastVideoId']?.toString().trim() ?? '';
     if (videoId.isEmpty) return;
     final title = state?['lastTitle']?.toString().trim();
     final artist = state?['lastArtist']?.toString().trim();
-    final rawPosition = state?['lastPositionMs'];
-    final positionMs = rawPosition is num
-        ? rawPosition.toInt().clamp(0, 1 << 62).toInt()
-        : int.tryParse(rawPosition?.toString() ?? '') ?? 0;
+    final positionMs = _statePositionMs(state);
     final video = VideoModel(
       id: videoId,
       title: title == null || title.isEmpty ? 'Video terakhir' : title,
@@ -173,6 +191,177 @@ class VideoSession extends ChangeNotifier {
       duration: '',
     );
     open(video, queue: [video], startAtMs: positionMs);
+  }
+
+  int _statePositionMs(Map<String, dynamic>? state) {
+    final rawPosition = state?['lastPositionMs'];
+    if (rawPosition is num) {
+      return rawPosition.toInt().clamp(0, 1 << 62).toInt();
+    }
+    return int.tryParse(rawPosition?.toString() ?? '')?.clamp(0, 1 << 62).toInt() ?? 0;
+  }
+
+  Future<void> _resumeBackgroundFromMediaControl(
+    Map<String, dynamic>? state,
+  ) async {
+    final video = _video;
+    final videoId =
+        state?['lastVideoId']?.toString().trim().isNotEmpty == true
+            ? state!['lastVideoId'].toString().trim()
+            : (video?.id ?? _backgroundAudio.currentVideoId ?? '');
+    if (videoId.isEmpty) return;
+
+    final rawTitle = state?['lastTitle']?.toString().trim();
+    final rawArtist = state?['lastArtist']?.toString().trim();
+    final title = (rawTitle != null && rawTitle.isNotEmpty)
+        ? rawTitle
+        : (video?.title ?? 'dPlayer');
+    final artist = (rawArtist != null && rawArtist.isNotEmpty)
+        ? rawArtist
+        : (video?.channelName ?? 'Background Play');
+    final position = state != null && state.containsKey('lastPositionMs')
+        ? _statePositionMs(state)
+        : _backgroundAudio.position.inMilliseconds;
+
+    final generation = ++_handoffGeneration;
+    _usingBackgroundAudio = true;
+    final started = await _backgroundAudio.play(
+      videoId: videoId,
+      position: Duration(milliseconds: position),
+      title: title,
+      artist: artist,
+    );
+    if (generation != _handoffGeneration) return;
+    if (!started) {
+      _usingBackgroundAudio = false;
+    }
+    await _pip.setPlaying(
+      started,
+      videoId: videoId,
+      title: title,
+      artist: artist,
+      positionMs: position,
+    );
+  }
+
+  /// Hands playback from the WebView to native audio when the app goes to the
+  /// background / screen turns off (but not while entering PiP).
+  Future<void> _enterBackgroundAudio() async {
+    if (_usingBackgroundAudio) return;
+    final video = _video;
+    final controller = _controller;
+    if (video == null || controller == null) return;
+    if (!isPlaying && !_wasPlayingBeforeLifecycle) return;
+
+    final positionMs =
+        (controller.currentTime * 1000).round().clamp(0, 1 << 62).toInt();
+    final generation = ++_handoffGeneration;
+    _usingBackgroundAudio = true;
+    _wasPlayingBeforeLifecycle = true;
+
+    try {
+      // Persist the exact WebView position before pausing it.
+      await _pip.savePlaybackState(
+        videoId: video.id,
+        title: video.title,
+        artist: video.channelName,
+        positionMs: positionMs,
+      );
+      if (generation != _handoffGeneration) return;
+
+      // Pause WebView so audio is not played twice (WebView audio is often
+      // blocked or paused by Android in the background anyway).
+      try {
+        controller.pauseVideo();
+      } catch (_) {
+        // WebView may already be paused/closing.
+      }
+
+      final started = await _backgroundAudio.play(
+        videoId: video.id,
+        position: Duration(milliseconds: positionMs),
+        title: video.title,
+        artist: video.channelName,
+      );
+      if (generation != _handoffGeneration) return;
+      if (started) {
+        await _pip.setPlaying(
+          true,
+          videoId: video.id,
+          title: video.title,
+          artist: video.channelName,
+          positionMs: positionMs,
+        );
+      } else {
+        _usingBackgroundAudio = false;
+        await _pip.setPlaying(
+          false,
+          videoId: video.id,
+          title: video.title,
+          artist: video.channelName,
+          positionMs: positionMs,
+        );
+      }
+    } catch (_) {
+      if (generation == _handoffGeneration) {
+        _usingBackgroundAudio = false;
+      }
+    }
+  }
+
+  /// Moves playback from native audio back into the WebView when the app
+  /// returns to the foreground.
+  Future<void> _restoreFromBackgroundAudio() async {
+    if (!_usingBackgroundAudio && !_backgroundAudio.isActive) return;
+    final generation = ++_handoffGeneration;
+    final wasPlaying = _backgroundAudio.isPlaying;
+    final position = _backgroundAudio.position;
+    final video = _video;
+    final controller = _controller;
+
+    await _backgroundAudio.stop();
+    if (generation != _handoffGeneration) return;
+    _usingBackgroundAudio = false;
+    _wasPlayingBeforeLifecycle = false;
+    if (video == null || controller == null) return;
+
+    final positionMs = position.inMilliseconds.clamp(0, 1 << 62).toInt();
+    try {
+      await _pip.savePlaybackState(
+        videoId: video.id,
+        title: video.title,
+        artist: video.channelName,
+        positionMs: positionMs,
+      );
+    } catch (_) {
+      // Continue restoring WebView even if persistence fails.
+    }
+    if (generation != _handoffGeneration) return;
+
+    if (controller.value.isReady) {
+      controller.seekTo(
+        seconds: positionMs / 1000,
+        allowSeekAhead: true,
+      );
+      if (wasPlaying) {
+        controller.playVideo();
+      } else {
+        controller.pauseVideo();
+      }
+    } else if (wasPlaying) {
+      _pendingInitialPositionMs = positionMs;
+      _playWhenReady(controller);
+    } else {
+      _pendingInitialPositionMs = positionMs;
+    }
+
+    await _pip.setPlaying(
+      wasPlaying,
+      videoId: video.id,
+      title: video.title,
+      artist: video.channelName,
+      positionMs: positionMs,
+    );
   }
 
   void _playWhenReady(YoutubePlayerController controller) {
@@ -215,6 +404,10 @@ class VideoSession extends ChangeNotifier {
 
   /// Starts/resumes playback; waits for the player to be ready if needed.
   void play() {
+    if (_usingBackgroundAudio) {
+      unawaited(_resumeBackgroundAudio());
+      return;
+    }
     final controller = _controller;
     if (controller == null) return;
     if (controller.value.isReady) {
@@ -224,7 +417,44 @@ class VideoSession extends ChangeNotifier {
     _playWhenReady(controller);
   }
 
-  void pause() => _controller?.pauseVideo();
+  void pause() {
+    if (_usingBackgroundAudio) {
+      unawaited(_pauseBackgroundAudio());
+      return;
+    }
+    _controller?.pauseVideo();
+  }
+
+  Future<void> _resumeBackgroundAudio() async {
+    final video = _video;
+    final started = await _backgroundAudio.play(
+      title: video?.title,
+      artist: video?.channelName,
+    );
+    if (video != null) {
+      await _pip.setPlaying(
+        started,
+        videoId: video.id,
+        title: video.title,
+        artist: video.channelName,
+        positionMs: _backgroundAudio.position.inMilliseconds,
+      );
+    }
+  }
+
+  Future<void> _pauseBackgroundAudio() async {
+    await _backgroundAudio.pause();
+    final video = _video;
+    if (video != null) {
+      await _pip.setPlaying(
+        false,
+        videoId: video.id,
+        title: video.title,
+        artist: video.channelName,
+        positionMs: _backgroundAudio.position.inMilliseconds,
+      );
+    }
+  }
 
   /// Entry point for the native PiP Play/Pause RemoteAction.
   void togglePlayback() {
@@ -248,8 +478,6 @@ class VideoSession extends ChangeNotifier {
   void handleAppLifecycleState(AppLifecycleState state) {
     switch (state) {
       case AppLifecycleState.inactive:
-      case AppLifecycleState.paused:
-      case AppLifecycleState.hidden:
         if (_pip.isInPip.value) {
           // Do NOT call pauseVideo() while the activity is in PiP mode.
           resumePlaybackIfNeeded();
@@ -257,7 +485,34 @@ class VideoSession extends ChangeNotifier {
         }
         _wasPlayingBeforeLifecycle = isPlaying;
         break;
+      case AppLifecycleState.paused:
+        _isAppInBackground = true;
+        if (_pip.isInPip.value) {
+          // Do NOT switch to native audio while in PiP mode.
+          resumePlaybackIfNeeded();
+          return;
+        }
+        if (isPlaying || _wasPlayingBeforeLifecycle) {
+          _wasPlayingBeforeLifecycle = true;
+          unawaited(_enterBackgroundAudio());
+        } else {
+          _wasPlayingBeforeLifecycle = false;
+        }
+        break;
+      case AppLifecycleState.hidden:
+        // `hidden` is synthesized both when leaving and returning to the app.
+        // Handoff happens on `paused`; never toggle playback from here.
+        if (_pip.isInPip.value) {
+          resumePlaybackIfNeeded();
+        }
+        break;
       case AppLifecycleState.resumed:
+        _isAppInBackground = false;
+        if (_usingBackgroundAudio || _backgroundAudio.isActive) {
+          _wasPlayingBeforeLifecycle = false;
+          unawaited(_restoreFromBackgroundAudio());
+          return;
+        }
         if (_pip.isInPip.value || _wasPlayingBeforeLifecycle) {
           resumePlaybackIfNeeded();
         }
@@ -287,6 +542,9 @@ class VideoSession extends ChangeNotifier {
     _positionTimer?.cancel();
     _positionTimer = null;
     _pendingInitialPositionMs = 0;
+    _handoffGeneration++;
+    _usingBackgroundAudio = false;
+    unawaited(_backgroundAudio.stop());
     _controller?.close();
     _controller = null;
     _video = null;

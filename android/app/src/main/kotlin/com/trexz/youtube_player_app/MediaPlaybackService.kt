@@ -9,6 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -52,6 +55,18 @@ class MediaPlaybackService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
+    private var audioManager: AudioManager? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var hasAudioFocus = false
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS ||
+            focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+        ) {
+            mainHandler.post {
+                if (!serviceDestroyed) handlePause()
+            }
+        }
+    }
     private var mediaSession: MediaSession? = null
     private var isPlaying = false
     private var videoId = ""
@@ -135,10 +150,12 @@ class MediaPlaybackService : Service() {
                     isForeground = true
                 } else {
                     releaseWakeLock()
+                    abandonAudioFocus()
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
                 updateWakeLock()
+                updateAudioFocus()
                 return START_NOT_STICKY
             }
         }
@@ -147,11 +164,13 @@ class MediaPlaybackService : Service() {
         updateMediaSession()
         if (!startAsForeground()) {
             releaseWakeLock()
+            abandonAudioFocus()
             stopSelf(startId)
             return START_NOT_STICKY
         }
         isForeground = true
         updateWakeLock()
+        updateAudioFocus()
         return START_NOT_STICKY
     }
 
@@ -206,6 +225,7 @@ class MediaPlaybackService : Service() {
                 isPlaying = false
                 persistPlaybackState()
                 releaseWakeLock()
+                abandonAudioFocus()
                 stopSelf()
                 return
             }
@@ -214,25 +234,45 @@ class MediaPlaybackService : Service() {
             updateForegroundNotification()
         }
         updateWakeLock()
+        updateAudioFocus()
         sendMediaCommand("play")
     }
 
     private fun handlePause() {
         isPlaying = false
+        refreshPositionFromPrefs()
         persistPlaybackState()
         updateMediaSession()
         if (isForeground) updateForegroundNotification()
         updateWakeLock()
+        updateAudioFocus()
         sendMediaCommand("pause")
     }
 
     private fun handleStop() {
         isPlaying = false
+        refreshPositionFromPrefs()
         persistPlaybackState()
         updateMediaSession()
         if (isForeground) updateForegroundNotification()
         updateWakeLock()
+        updateAudioFocus()
         sendMediaCommand("stop")
+    }
+
+    /// Native background audio mirrors its progress into SharedPreferences.
+    /// Read it before persisting pause/stop so the in-memory position does not
+    /// overwrite the fresher position with the value from service start.
+    private fun refreshPositionFromPrefs() {
+        try {
+            val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (prefs.contains(KEY_LAST_POSITION_MS)) {
+                positionMs = prefs.getLong(KEY_LAST_POSITION_MS, positionMs)
+                    .coerceAtLeast(0L)
+            }
+        } catch (_: Exception) {
+            // Keep in-memory position if prefs are unavailable.
+        }
     }
 
     private fun updateMediaSession() {
@@ -447,6 +487,69 @@ class MediaPlaybackService : Service() {
         }
     }
 
+    private fun updateAudioFocus() {
+        if (isPlaying) {
+            requestAudioFocus()
+        } else {
+            abandonAudioFocus()
+        }
+    }
+
+    private fun requestAudioFocus() {
+        if (hasAudioFocus) return
+        try {
+            val manager = audioManager
+                ?: (getSystemService(Context.AUDIO_SERVICE) as AudioManager).also {
+                    audioManager = it
+                }
+            val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val attributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+                val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(attributes)
+                    .setWillPauseWhenDucked(false)
+                    .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
+                    .build()
+                audioFocusRequest = request
+                manager.requestAudioFocus(request)
+            } else {
+                @Suppress("DEPRECATION")
+                manager.requestAudioFocus(
+                    audioFocusListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN,
+                )
+            }
+            hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        } catch (_: SecurityException) {
+            hasAudioFocus = false
+        } catch (_: Exception) {
+            // Audio focus failure must not crash the media service.
+            hasAudioFocus = false
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        if (!hasAudioFocus && audioFocusRequest == null) return
+        try {
+            audioManager?.let { manager ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    audioFocusRequest?.let { manager.abandonAudioFocusRequest(it) }
+                } else {
+                    @Suppress("DEPRECATION")
+                    manager.abandonAudioFocus(audioFocusListener)
+                }
+            }
+        } catch (_: Exception) {
+            // Focus may already have been released by the system.
+        } finally {
+            hasAudioFocus = false
+            audioFocusRequest = null
+        }
+    }
+
     private fun acquireWakeLock() {
         try {
             if (wakeLock?.isHeld == true) return
@@ -482,6 +585,7 @@ class MediaPlaybackService : Service() {
         serviceDestroyed = true
         mainHandler.removeCallbacksAndMessages(null)
         releaseWakeLock()
+        abandonAudioFocus()
         try {
             mediaSession?.run {
                 setCallback(null)

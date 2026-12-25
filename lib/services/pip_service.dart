@@ -190,4 +190,19 @@ class PipService {
       // Not running on Android.
     }
   }
+
+  /// Mirrors the native background-audio position to Android SharedPreferences
+  /// without changing the WebView's play/pause state.
+  Future<void> saveAudioPosition(int positionMs) async {
+    _positionMs = positionMs < 0 ? 0 : positionMs;
+    try {
+      await _channel.invokeMethod('saveAudioPosition', {
+        'positionMs': _positionMs,
+      });
+    } on PlatformException {
+      // Native prefs can lag by one tick; the next tick will retry.
+    } on MissingPluginException {
+      // Not running on Android.
+    }
+  }
 }
