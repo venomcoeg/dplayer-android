@@ -1,3 +1,9 @@
+> [!note]
+> **dPlayer** — Android Native fork developed by **Dadung Kawuk** (`com.trexz.youtube_player_app`),
+> based on [NewPipe](https://github.com/TeamNewPipe/NewPipe) (GPL-3.0-or-later).
+> The original Flutter implementation of dPlayer is preserved on the `legacy-flutter` branch.
+> All upstream NewPipe copyright and GPLv3 license notices apply (see [LICENSE](/LICENSE)).
+
 <p align="center"><a href="https://newpipe.net"><img src="/assets/new_pipe_icon_5.png" width="150"></a></p> 
 <h2 align="center"><b>NewPipe</b></h2>
 <h4 align="center">A libre lightweight streaming front-end for Android.</h4>

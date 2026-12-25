@@ -43,6 +43,8 @@ import net.newpipe.app.theme.spaceXSmall
 import net.newpipe.app.theme.spaceXXSmall
 import newpipe.shared.generated.resources.Res
 import newpipe.shared.generated.resources.app_description
+import newpipe.shared.generated.resources.app_developer
+import newpipe.shared.generated.resources.app_developer_title
 import newpipe.shared.generated.resources.contribution_encouragement
 import newpipe.shared.generated.resources.contribution_title
 import newpipe.shared.generated.resources.donation_encouragement
@@ -108,6 +110,11 @@ fun AboutPageContent(
                     textAlign = TextAlign.Center
                 )
                 Text(
+                    text = stringResource(Res.string.app_developer),
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center
+                )
+                Text(
                     modifier = Modifier.fillMaxWidth(),
                     text = stringResource(Res.string.app_description),
                     textAlign = TextAlign.Center
@@ -127,6 +134,12 @@ fun AboutPageContent(
 
 @Composable
 private fun defaultLinks() = listOf(
+    Link(
+        title = stringResource(Res.string.app_developer_title),
+        description = stringResource(Res.string.app_developer),
+        action = stringResource(Res.string.view_on_github),
+        url = Constants.URL_GITHUB
+    ),
     Link(
         title = stringResource(Res.string.faq_title),
         description = stringResource(Res.string.faq_description),

@@ -14,6 +14,7 @@ import net.newpipe.app.platform.StringSetStore
 import net.newpipe.app.preferences.ContentPreferences.DEFAULT_FEED_UPDATE_THRESHOLD
 import net.newpipe.app.preferences.ContentPreferences.DEFAULT_FEED_USE_DEDICATED_FETCH_METHOD
 import net.newpipe.app.preferences.ContentPreferences.DEFAULT_IMAGE_QUALITY
+import net.newpipe.app.preferences.ContentPreferences.DEFAULT_CONTENT_COUNTRY
 import net.newpipe.app.preferences.ContentPreferences.DEFAULT_LOCALIZATION
 import net.newpipe.app.preferences.ContentPreferences.DEFAULT_SEARCH_SUGGESTIONS
 import net.newpipe.app.preferences.ContentPreferences.DEFAULT_SHOW_AGE_RESTRICTED_CONTENT
@@ -54,7 +55,7 @@ class ContentSettingsViewModel(
         field = stringFlow(KEY_CONTENT_LANGUAGE, DEFAULT_LOCALIZATION)
 
     val contentCountry: StateFlow<String>
-        field = stringFlow(KEY_CONTENT_COUNTRY, DEFAULT_LOCALIZATION)
+        field = stringFlow(KEY_CONTENT_COUNTRY, DEFAULT_CONTENT_COUNTRY)
 
     val channelTabs: StateFlow<Set<String>>
         field = stringSetFlow(KEY_CHANNEL_TABS, ChannelTab.SHOW_KEYS)

@@ -37,11 +37,34 @@ configure<ApplicationExtension> {
             minorApiLevel = NEWPIPE_VERSION_SDK_COMPILE_MINOR
         }
     }
+    // Keep the upstream Java/R package for compatibility with NewPipe sources,
+    // while publishing under dPlayer's own application ID.
     namespace = NEWPIPE_APPLICATION_ID_OLD
 
+    signingConfigs {
+        create("release") {
+            val keystoreFile = providers.environmentVariable("KEYSTORE_FILE")
+                .orElse(providers.systemProperty("KEYSTORE_FILE"))
+            val keystorePassword = providers.environmentVariable("KEYSTORE_PASSWORD")
+                .orElse(providers.systemProperty("KEYSTORE_PASSWORD"))
+            val keyAlias = providers.environmentVariable("KEY_ALIAS")
+                .orElse(providers.systemProperty("KEY_ALIAS"))
+            val keyPassword = providers.environmentVariable("KEY_PASSWORD")
+                .orElse(providers.systemProperty("KEY_PASSWORD"))
+
+            if (keystoreFile.isPresent && keystorePassword.isPresent &&
+                keyAlias.isPresent && keyPassword.isPresent) {
+                storeFile = file(keystoreFile.get())
+                storePassword = keystorePassword.get()
+                this.keyAlias = keyAlias.get()
+                this.keyPassword = keyPassword.get()
+            }
+        }
+    }
+
     defaultConfig {
-        applicationId = NEWPIPE_APPLICATION_ID_OLD
-        resValue("string", "app_name", "NewPipe")
+        applicationId = DPLAYER_APPLICATION_ID
+        resValue("string", "app_name", "dPlayer")
         minSdk {
             version = release(NEWPIPE_VERSION_SDK_MIN)
         }
@@ -64,17 +87,23 @@ configure<ApplicationExtension> {
             // suffix the app id and the app name with git branch name
             if (normalizedWorkingBranch.isEmpty() || workingBranch in defaultBranches) {
                 applicationIdSuffix = ".debug"
-                resValue("string", "app_name", "NewPipe Debug")
+                resValue("string", "app_name", "dPlayer Debug")
             } else {
                 applicationIdSuffix = ".debug.$normalizedWorkingBranch"
-                resValue("string", "app_name", "NewPipe $workingBranch")
+                resValue("string", "app_name", "dPlayer $workingBranch")
             }
         }
 
         release {
             System.getProperty("packageSuffix")?.let { suffix ->
                 applicationIdSuffix = suffix
-                resValue("string", "app_name", "NewPipe $suffix")
+                resValue("string", "app_name", "dPlayer $suffix")
+            }
+            val keystoreConfigured = signingConfigs.getByName("release").storeFile != null
+            signingConfig = if (keystoreConfigured) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
             }
             isMinifyEnabled = true
             isShrinkResources = true
@@ -92,10 +121,10 @@ configure<ApplicationExtension> {
             // suffix the app id and the app name with git branch name
             if (normalizedWorkingBranch.isEmpty() || workingBranch in defaultBranches) {
                 applicationIdSuffix = ".continuous"
-                resValue("string", "app_name", "NewPipe Continuous")
+                resValue("string", "app_name", "dPlayer Continuous")
             } else {
                 applicationIdSuffix = ".continuous.$normalizedWorkingBranch"
-                resValue("string", "app_name", "NewPipe $workingBranch")
+                resValue("string", "app_name", "dPlayer $workingBranch")
             }
         }
     }

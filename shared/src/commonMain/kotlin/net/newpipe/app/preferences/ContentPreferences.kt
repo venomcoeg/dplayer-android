@@ -36,6 +36,8 @@ object ContentPreferences {
     val FEED_UPDATE_THRESHOLDS = listOf("0", "300", "900", "3600", "21600", "43200", "86400")
 
     const val DEFAULT_LOCALIZATION = "system"
+    // dPlayer: default content country set to Indonesia
+    const val DEFAULT_CONTENT_COUNTRY = "ID"
     const val DEFAULT_SHOW_AGE_RESTRICTED_CONTENT = false
     const val DEFAULT_YOUTUBE_RESTRICTED_MODE = false
     val DEFAULT_SEARCH_SUGGESTIONS = setOf(SEARCH_SUGGESTIONS_LOCAL, SEARCH_SUGGESTIONS_REMOTE)

@@ -32,6 +32,7 @@ import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.tooling.preview.PreviewWrapper
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.random.Random
+import net.newpipe.app.Constants
 import net.newpipe.app.composable.about.LibraryListItem
 import net.newpipe.app.model.Library
 import net.newpipe.app.model.License
@@ -45,6 +46,7 @@ import net.newpipe.app.viewmodel.about.AboutViewModel
 import newpipe.shared.generated.resources.Res
 import newpipe.shared.generated.resources.app_license
 import newpipe.shared.generated.resources.app_license_title
+import newpipe.shared.generated.resources.newpipe_attribution
 import newpipe.shared.generated.resources.read_full_license
 import newpipe.shared.generated.resources.title_licenses
 import org.jetbrains.compose.resources.stringResource
@@ -100,6 +102,10 @@ fun LicensePageContent(
                     text = stringResource(Res.string.app_license),
                     style = MaterialTheme.typography.bodyMedium
                 )
+                Text(
+                    text = stringResource(Res.string.newpipe_attribution),
+                    style = MaterialTheme.typography.bodyMedium
+                )
 
                 TextButton(
                     modifier = Modifier
@@ -108,7 +114,7 @@ fun LicensePageContent(
                     onClick = {
                         licenseToShow = License(
                             name = "NewPipe",
-                            website = "https://newpipe.net/",
+                            website = Constants.URL_NEW_PIPE,
                             spdxID = "GPL-3.0-or-later"
                         )
                         shouldShowLicenseDialog = true

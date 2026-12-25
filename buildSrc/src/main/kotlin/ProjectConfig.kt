@@ -13,3 +13,6 @@ const val NEWPIPE_VERSION_NAME = "0.29.3"
 
 const val NEWPIPE_APPLICATION_ID_OLD = "org.schabi.newpipe"
 const val NEWPIPE_APPLICATION_ID_NEW = "net.newpipe.app"
+
+// dPlayer application identity (preserved from the legacy Flutter build).
+const val DPLAYER_APPLICATION_ID = "com.trexz.youtube_player_app"

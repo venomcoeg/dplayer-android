@@ -47,6 +47,7 @@ import net.newpipe.app.platform.ContentActions
 import net.newpipe.app.preferences.ContentPreferences.DEFAULT_FEED_UPDATE_THRESHOLD
 import net.newpipe.app.preferences.ContentPreferences.DEFAULT_FEED_USE_DEDICATED_FETCH_METHOD
 import net.newpipe.app.preferences.ContentPreferences.DEFAULT_IMAGE_QUALITY
+import net.newpipe.app.preferences.ContentPreferences.DEFAULT_CONTENT_COUNTRY
 import net.newpipe.app.preferences.ContentPreferences.DEFAULT_LOCALIZATION
 import net.newpipe.app.preferences.ContentPreferences.DEFAULT_SEARCH_SUGGESTIONS
 import net.newpipe.app.preferences.ContentPreferences.DEFAULT_SHOW_AGE_RESTRICTED_CONTENT
@@ -225,7 +226,7 @@ fun ContentSettingsScreenContent(
     usesSystemAppLanguageSettings: Boolean = false,
     systemAppLanguageName: String? = null,
     contentLanguage: String = DEFAULT_LOCALIZATION,
-    contentCountry: String = DEFAULT_LOCALIZATION,
+    contentCountry: String = DEFAULT_CONTENT_COUNTRY,
     channelTabs: Set<String> = ChannelTab.SHOW_KEYS,
     showAgeRestrictedContent: Boolean = DEFAULT_SHOW_AGE_RESTRICTED_CONTENT,
     youtubeRestrictedMode: Boolean = DEFAULT_YOUTUBE_RESTRICTED_MODE,
