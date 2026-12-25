@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.drawable.Icon
 import android.media.AudioManager
@@ -15,10 +16,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.util.Rational
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
+import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -57,6 +60,13 @@ class MainActivity : FlutterActivity() {
             if (!backgroundVisibilityOverride) return
             applyBackgroundVisibilityOverride(true)
             mainHandler.postDelayed(this, BACKGROUND_VISIBILITY_INTERVAL_MS)
+        }
+    }
+
+    private val pipEnterFallbackRunnable = Runnable {
+        if (!isInPipMode) {
+            Log.d("BG_AUDIO", "PiP enter fallback cleared isEnteringPip")
+            isEnteringPip = false
         }
     }
 
@@ -134,6 +144,17 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         registerPipReceiver()
+        // Android 13+: request notification permission as soon as the app
+        // opens so the background media notification is not silently blocked.
+        requestMediaNotificationPermission()
+    }
+
+    private fun clearEnteringPip(reason: String) {
+        mainHandler.removeCallbacks(pipEnterFallbackRunnable)
+        if (isEnteringPip) {
+            Log.d("BG_AUDIO", "clear isEnteringPip reason=$reason")
+        }
+        isEnteringPip = false
     }
 
     private fun registerPipReceiver() {
@@ -161,6 +182,8 @@ class MainActivity : FlutterActivity() {
         isPipAllowed = false
         syncBackgroundPlaybackState()
         mainHandler.removeCallbacks(backgroundVisibilityRunnable)
+        mainHandler.removeCallbacks(pipEnterFallbackRunnable)
+        isEnteringPip = false
         if (receiverRegistered) {
             try {
                 unregisterReceiver(pipToggleReceiver)
@@ -234,14 +257,19 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(true)
                 }
+                "startBackgroundPlaybackService" -> {
+                    val args = call.arguments as? Map<*, *>
+                    persistPlaybackState(args)
+                    args?.get("status")?.toString()?.trim()?.take(120)?.let {
+                        if (it.isNotEmpty()) backgroundAudioStatus = it
+                    }
+                    val started = startBackgroundPlaybackServiceFromFlutter()
+                    result.success(started)
+                }
                 "updateBackgroundAudioStatus" -> {
                     val status = call.argument<String>("status").orEmpty().trim().take(120)
                     backgroundAudioStatus = status
-                    try {
-                        MediaPlaybackService.activeInstance?.updateStatus(status)
-                    } catch (_: Exception) {
-                        // Notification/status update must never crash the app.
-                    }
+                    pushBackgroundAudioStatus(status)
                     result.success(true)
                 }
                 else -> result.notImplemented()
@@ -316,15 +344,35 @@ class MainActivity : FlutterActivity() {
     private fun requestMediaNotificationPermission() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED || notificationPermissionRequested
+            PackageManager.PERMISSION_GRANTED
         ) {
+            Log.d("BG_AUDIO", "POST_NOTIFICATIONS already granted")
             return
         }
+        if (notificationPermissionRequested) return
         notificationPermissionRequested = true
-        requestPermissions(
-            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-            NOTIFICATION_PERMISSION_REQUEST_CODE,
-        )
+        Log.d("BG_AUDIO", "requesting POST_NOTIFICATIONS permission")
+        try {
+            requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                NOTIFICATION_PERMISSION_REQUEST_CODE,
+            )
+        } catch (e: Exception) {
+            Log.w("BG_AUDIO", "POST_NOTIFICATIONS request failed", e)
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == NOTIFICATION_PERMISSION_REQUEST_CODE) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            Log.d("BG_AUDIO", "POST_NOTIFICATIONS result granted=$granted")
+        }
     }
 
     private fun resumeWebViewVideoFallback() {
@@ -375,23 +423,99 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun syncBackgroundPlaybackState() {
-        val shouldRunInBackground = isPipAllowed &&
-            !isActivityInForeground &&
-            !isInPipMode &&
-            !isEnteringPip &&
-            !isFinishing &&
-            !isDestroyed
+        val skipReason = when {
+            !isPipAllowed -> "pipNotAllowed"
+            isActivityInForeground -> "activityForeground"
+            isInPipMode -> "inPip"
+            isEnteringPip -> "enteringPip"
+            isFinishing -> "finishing"
+            isDestroyed -> "destroyed"
+            else -> null
+        }
+        val shouldRunInBackground = skipReason == null
 
         if (shouldRunInBackground) {
             if (backgroundPlaybackServiceStarted) {
+                Log.d("BG_AUDIO", "syncBackground update service")
                 updateBackgroundPlaybackService()
             } else {
+                Log.d("BG_AUDIO", "syncBackground start service")
                 startBackgroundPlaybackService()
             }
         } else {
+            Log.d(
+                "BG_AUDIO",
+                "syncBackground skip service reason=$skipReason " +
+                    "started=$backgroundPlaybackServiceStarted playing=$isPlaying",
+            )
             stopBackgroundPlaybackService()
         }
         setBackgroundVisibilityOverride(shouldRunInBackground && isPlaying)
+    }
+
+    private fun startBackgroundPlaybackServiceFromFlutter(): Boolean {
+        val skipReason = when {
+            isInPipMode -> "inPip"
+            isEnteringPip -> "enteringPip"
+            isFinishing -> "finishing"
+            isDestroyed -> "destroyed"
+            else -> null
+        }
+        if (skipReason != null) {
+            Log.d(
+                "BG_AUDIO",
+                "Flutter start service skipped reason=$skipReason playing=$isPlaying",
+            )
+            return false
+        }
+        if (backgroundPlaybackServiceStarted) {
+            // onPause() usually starts the service before Flutter reports
+            // `paused`; don't issue a duplicate start from the background.
+            val active = MediaPlaybackService.activeInstance
+            if (active != null) {
+                active.updateStatus(backgroundAudioStatus)
+                updateBackgroundPlaybackService()
+            }
+            Log.d(
+                "BG_AUDIO",
+                "Flutter start service already requested active=${active != null} " +
+                    "status=\"$backgroundAudioStatus\"",
+            )
+            return true
+        }
+        val started = startBackgroundPlaybackService()
+        Log.d(
+            "BG_AUDIO",
+            "Flutter start service requested started=$started playing=$isPlaying " +
+                "status=\"$backgroundAudioStatus\"",
+        )
+        return started
+    }
+
+    private fun pushBackgroundAudioStatus(status: String) {
+        val active = MediaPlaybackService.activeInstance
+        if (active != null) {
+            try {
+                Log.d("BG_AUDIO", "status -> active service \"$status\"")
+                active.updateStatus(status)
+            } catch (e: Exception) {
+                Log.w("BG_AUDIO", "status update to active service failed", e)
+            }
+            return
+        }
+        if (backgroundPlaybackServiceStarted) {
+            try {
+                val intent = Intent(this, MediaPlaybackService::class.java)
+                    .setAction(MediaPlaybackService.ACTION_UPDATE_STATUS)
+                    .putExtra(MediaPlaybackService.EXTRA_STATUS, status)
+                ContextCompat.startForegroundService(this, intent)
+                Log.d("BG_AUDIO", "status queued via foreground service \"$status\"")
+            } catch (e: Exception) {
+                Log.w("BG_AUDIO", "status queue to service failed", e)
+            }
+            return
+        }
+        Log.d("BG_AUDIO", "status stored; service not started yet \"$status\"")
     }
 
     private fun backgroundPlaybackIntent(action: String): Intent {
@@ -418,38 +542,63 @@ class MainActivity : FlutterActivity() {
             .putExtra(MediaPlaybackService.EXTRA_STATUS, backgroundAudioStatus)
     }
 
-    private fun startBackgroundPlaybackService() {
+    private fun startBackgroundPlaybackService(): Boolean {
         val serviceIntent = backgroundPlaybackIntent(MediaPlaybackService.ACTION_UPDATE_STATE)
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(serviceIntent)
-            } else {
-                startService(serviceIntent)
-            }
+        return try {
+            ContextCompat.startForegroundService(this, serviceIntent)
             backgroundPlaybackServiceStarted = true
-        } catch (_: SecurityException) {
-            backgroundPlaybackServiceStarted = false
-        } catch (_: IllegalStateException) {
+            Log.d(
+                "BG_AUDIO",
+                "ContextCompat.startForegroundService OK status=\"$backgroundAudioStatus\"",
+            )
+            true
+        } catch (e: SecurityException) {
+            Log.w("BG_AUDIO", "startForegroundService SecurityException", e)
+            backgroundPlaybackServiceStarted =
+                MediaPlaybackService.activeInstance != null
+            false
+        } catch (e: IllegalStateException) {
             // Menangkap ForegroundServiceStartNotAllowedException (Android 12+).
-            backgroundPlaybackServiceStarted = false
-        } catch (_: Exception) {
+            Log.w("BG_AUDIO", "startForegroundService IllegalStateException", e)
+            backgroundPlaybackServiceStarted =
+                MediaPlaybackService.activeInstance != null
+            false
+        } catch (e: Exception) {
             // Service startup errors must not crash the Activity.
-            backgroundPlaybackServiceStarted = false
+            Log.w("BG_AUDIO", "startForegroundService failed", e)
+            backgroundPlaybackServiceStarted =
+                MediaPlaybackService.activeInstance != null
+            false
         }
     }
 
-    private fun updateBackgroundPlaybackService() {
-        try {
-            startService(backgroundPlaybackIntent(MediaPlaybackService.ACTION_UPDATE_STATE))
-        } catch (_: SecurityException) {
+    private fun updateBackgroundPlaybackService(): Boolean {
+        return try {
+            ContextCompat.startForegroundService(
+                this,
+                backgroundPlaybackIntent(MediaPlaybackService.ACTION_UPDATE_STATE),
+            )
+            backgroundPlaybackServiceStarted = true
+            Log.d("BG_AUDIO", "updateBackgroundPlaybackService OK")
+            true
+        } catch (e: SecurityException) {
             // Service update may be rejected by system policy.
-            backgroundPlaybackServiceStarted = false
-        } catch (_: IllegalStateException) {
+            Log.w("BG_AUDIO", "updateBackgroundPlaybackService SecurityException", e)
+            backgroundPlaybackServiceStarted =
+                MediaPlaybackService.activeInstance != null
+            false
+        } catch (e: IllegalStateException) {
             // Service may already be stopping.
-            backgroundPlaybackServiceStarted = false
-        } catch (_: Exception) {
+            Log.w("BG_AUDIO", "updateBackgroundPlaybackService IllegalStateException", e)
+            backgroundPlaybackServiceStarted =
+                MediaPlaybackService.activeInstance != null
+            false
+        } catch (e: Exception) {
             // Service may already be stopping.
-            backgroundPlaybackServiceStarted = false
+            Log.w("BG_AUDIO", "updateBackgroundPlaybackService failed", e)
+            backgroundPlaybackServiceStarted =
+                MediaPlaybackService.activeInstance != null
+            false
         }
     }
 
@@ -589,6 +738,7 @@ class MainActivity : FlutterActivity() {
             return false
         }
         isEnteringPip = true
+        Log.d("BG_AUDIO", "enterPip requested isEnteringPip=true")
         // Pastikan WebView tetap aktif saat transisi ke PiP.
         try {
             resumeWebViewPlayback()
@@ -596,16 +746,14 @@ class MainActivity : FlutterActivity() {
             // Abaikan error WebView saat transisi.
         }
         // Fallback: lepas kunci jika callback PiP tidak pernah datang.
-        mainHandler.postDelayed(
-            { isEnteringPip = false },
-            PIP_ENTER_FALLBACK_MS
-        )
+        mainHandler.removeCallbacks(pipEnterFallbackRunnable)
+        mainHandler.postDelayed(pipEnterFallbackRunnable, PIP_ENTER_FALLBACK_MS)
         return try {
             val entered = enterPictureInPictureMode(buildPipParams())
-            if (!entered) isEnteringPip = false
+            if (!entered) clearEnteringPip("enterPip rejected")
             entered
         } catch (e: Exception) {
-            isEnteringPip = false
+            clearEnteringPip("enterPip failed")
             false
         }
     }
@@ -669,7 +817,7 @@ class MainActivity : FlutterActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipMode = isInPictureInPictureMode
         // Selalu lepas kunci transisi, baik saat masuk maupun keluar PiP.
-        isEnteringPip = false
+        clearEnteringPip("pipModeChanged=$isInPictureInPictureMode")
         syncBackgroundPlaybackState()
         if (isInPictureInPictureMode) {
             // Jangan jeda video di PiP: sentuhan ke WebView diblokir Android,
@@ -694,6 +842,10 @@ class MainActivity : FlutterActivity() {
         // Start the foreground service before super.onPause() drops the app's
         // foreground status, avoiding Android's background-start restriction.
         isActivityInForeground = false
+        Log.d(
+            "BG_AUDIO",
+            "onPause isPlaying=$isPlaying isPip=$isInPipMode isEnteringPip=$isEnteringPip",
+        )
         syncBackgroundPlaybackState()
         super.onPause()
         // WebView dapat menjeda media saat Activity masuk background, bahkan
@@ -709,13 +861,18 @@ class MainActivity : FlutterActivity() {
 
     override fun onStop() {
         super.onStop()
+        // Pressing Home without entering PiP reports onStop; never leave the
+        // PiP transition flag stuck true in that case.
+        if (!isInPipMode) {
+            clearEnteringPip("onStopWithoutPip")
+        }
     }
 
     override fun onResume() {
         super.onResume()
         isActivityInForeground = true
         syncBackgroundPlaybackState()
-        if (!isInPipMode) isEnteringPip = false
+        if (!isInPipMode) clearEnteringPip("onResume")
         if (isInPipMode) {
             try {
                 resumeWebViewPlayback()

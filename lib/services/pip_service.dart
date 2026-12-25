@@ -234,6 +234,42 @@ class PipService {
     }
   }
 
+  /// Explicitly asks Android to start/update the foreground
+  /// MediaPlaybackService before native stream resolution begins. Returns true
+  /// when the native side accepted the request.
+  Future<bool> startBackgroundPlaybackService({
+    bool? playing,
+    String? videoId,
+    String? title,
+    String? artist,
+    int? positionMs,
+    String? status,
+  }) async {
+    _cachePlaybackState(
+      playing: playing,
+      videoId: videoId,
+      title: title,
+      artist: artist,
+      positionMs: positionMs,
+    );
+    try {
+      final started = await _channel.invokeMethod<bool>(
+        'startBackgroundPlaybackService',
+        <String, Object?>{
+          ..._playbackState(),
+          if (status != null) 'status': status,
+        },
+      );
+      return started == true;
+    } on PlatformException {
+      // Service start can be rejected by OS background-start restrictions.
+      return false;
+    } on MissingPluginException {
+      // Not running on Android.
+      return false;
+    }
+  }
+
   /// Shows a short background-audio status/error line in the media
   /// notification (e.g. "BG: Resolving..." or "BG Error: 403").
   Future<void> updateBackgroundAudioStatus(String status) async {

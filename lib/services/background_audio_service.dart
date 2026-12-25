@@ -412,6 +412,7 @@ class BackgroundAudioService {
       if (!loaded || token != _operationToken) return;
       if (wasPlaying) {
         _startPositionSync();
+        _notifyStatus('BG: Playing');
         debugPrint('[BG_AUDIO] PLAYER_PLAY_CALLED videoId=$videoId (recover)');
         _startPlayback(token);
         debugPrint('[BG_AUDIO] PLAYER_PLAY_OK videoId=$videoId (recover)');

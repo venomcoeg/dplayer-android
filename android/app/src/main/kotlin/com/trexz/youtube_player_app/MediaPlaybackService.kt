@@ -85,12 +85,22 @@ class MediaPlaybackService : Service() {
     override fun onCreate() {
         super.onCreate()
         activeInstance = this
-        loadLastPlaybackState()
         try {
             createNotificationChannel()
         } catch (_: Exception) {
             // Notification channel failure must not crash the app process.
         }
+        // Android only gives a foreground service ~5 seconds to post its
+        // notification. Enter the foreground immediately at the top of
+        // onCreate with a safe placeholder status; onStartCommand refreshes it
+        // from EXTRA_STATUS/metadata synchronously before doing any work.
+        if (statusText.isBlank()) statusText = "BG: Starting..."
+        val foregroundStarted = startAsForeground()
+        Log.d(
+            "BG_AUDIO",
+            "onCreate startForeground=$foregroundStarted status=\"$statusText\"",
+        )
+        loadLastPlaybackState()
         try {
             createMediaSession()
         } catch (_: Exception) {
@@ -134,6 +144,19 @@ class MediaPlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Read extras synchronously and call startForeground() at the very top
+        // of onStartCommand so Android's 5-second foreground-service deadline
+        // is always met, regardless of the action being processed.
+        applyIntentExtras(intent)
+        if (statusText.isBlank()) statusText = "BG: Starting..."
+        val foregroundStarted = startAsForeground()
+        Log.d(
+            "BG_AUDIO",
+            "onStartCommand action=${intent?.action} startForeground=$foregroundStarted " +
+                "status=\"$statusText\"",
+        )
+        persistPlaybackState()
+
         when (intent?.action) {
             ACTION_PLAY -> {
                 Log.d("BG_AUDIO", "onStartCommand ACTION_PLAY")
@@ -163,13 +186,11 @@ class MediaPlaybackService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_UPDATE_STATE -> {
-                updateFromIntent(intent)
                 updateMediaSession()
                 if (isForeground) {
                     updateForegroundNotification()
-                } else if (startAsForeground()) {
-                    isForeground = true
-                } else {
+                } else if (!startAsForeground()) {
+                    Log.w("BG_AUDIO", "ACTION_UPDATE_STATE cannot enter foreground")
                     releaseWakeLock()
                     abandonAudioFocus()
                     stopSelf(startId)
@@ -180,20 +201,22 @@ class MediaPlaybackService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_UPDATE_STATUS -> {
-                updateStatus(intent?.getStringExtra(EXTRA_STATUS).orEmpty())
+                // Keep the service alive even for errors; the notification
+                // stays visible with the error/status for debugging.
+                updateStatus(intent.getStringExtra(EXTRA_STATUS).orEmpty())
                 return START_NOT_STICKY
             }
         }
 
-        updateFromIntent(intent)
         updateMediaSession()
-        if (!startAsForeground()) {
+        if (!isForeground && !startAsForeground()) {
+            Log.w("BG_AUDIO", "onStartCommand cannot enter foreground")
             releaseWakeLock()
             abandonAudioFocus()
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        isForeground = true
+        if (isForeground) updateForegroundNotification()
         updateWakeLock()
         updateAudioFocus()
         return START_NOT_STICKY
@@ -212,20 +235,20 @@ class MediaPlaybackService : Service() {
         }
     }
 
-    private fun updateFromIntent(intent: Intent?) {
-        if (intent?.hasExtra(EXTRA_PLAYING) == true) {
+    private fun applyIntentExtras(intent: Intent?) {
+        if (intent == null) return
+        if (intent.hasExtra(EXTRA_PLAYING)) {
             isPlaying = intent.getBooleanExtra(EXTRA_PLAYING, false)
         }
-        intent?.getStringExtra(EXTRA_VIDEO_ID)?.takeIf { it.isNotBlank() }?.let { videoId = it }
-        intent?.getStringExtra(EXTRA_TITLE)?.trim()?.takeIf { it.isNotBlank() }?.let { title = it }
-        intent?.getStringExtra(EXTRA_ARTIST)?.trim()?.takeIf { it.isNotBlank() }?.let { artist = it }
-        if (intent?.hasExtra(EXTRA_POSITION_MS) == true) {
+        intent.getStringExtra(EXTRA_VIDEO_ID)?.takeIf { it.isNotBlank() }?.let { videoId = it }
+        intent.getStringExtra(EXTRA_TITLE)?.trim()?.takeIf { it.isNotBlank() }?.let { title = it }
+        intent.getStringExtra(EXTRA_ARTIST)?.trim()?.takeIf { it.isNotBlank() }?.let { artist = it }
+        if (intent.hasExtra(EXTRA_POSITION_MS)) {
             positionMs = intent.getLongExtra(EXTRA_POSITION_MS, positionMs).coerceAtLeast(0L)
         }
-        if (intent?.hasExtra(EXTRA_STATUS) == true) {
+        if (intent.hasExtra(EXTRA_STATUS)) {
             statusText = intent.getStringExtra(EXTRA_STATUS).orEmpty().trim().take(120)
         }
-        persistPlaybackState()
     }
 
     private fun persistPlaybackState() {
@@ -310,7 +333,13 @@ class MediaPlaybackService : Service() {
         statusText = status.trim().take(120)
         Log.d("BG_AUDIO", "notification status=\"$statusText\"")
         try {
-            if (isForeground) updateForegroundNotification()
+            if (isForeground) {
+                updateForegroundNotification()
+            } else {
+                // Never drop a status/error update just because startForeground
+                // has not run yet on this service instance.
+                startAsForeground()
+            }
         } catch (_: Exception) {
             // Status update failure must not crash playback.
         }
@@ -378,6 +407,7 @@ class MediaPlaybackService : Service() {
     }
 
     private fun startAsForeground(): Boolean {
+        if (serviceDestroyed) return false
         return try {
             val notification = buildNotification()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -389,15 +419,19 @@ class MediaPlaybackService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+            isForeground = true
             true
-        } catch (_: SecurityException) {
+        } catch (e: SecurityException) {
             // Izin atau deklarasi service mungkin tidak tersedia pada perangkat.
+            Log.w("BG_AUDIO", "startForeground SecurityException", e)
             false
-        } catch (_: IllegalStateException) {
+        } catch (e: IllegalStateException) {
             // Termasuk ForegroundServiceStartNotAllowedException di Android 12+.
+            Log.w("BG_AUDIO", "startForeground IllegalStateException", e)
             false
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             // Hindari crash jika notification atau foreground start gagal.
+            Log.w("BG_AUDIO", "startForeground failed", e)
             false
         }
     }
@@ -493,6 +527,15 @@ class MediaPlaybackService : Service() {
                     .setShowActionsInCompactView(0, 1, 2),
             )
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Show the media notification immediately instead of Android 12+'s
+            // default 10-second foreground-service notification delay.
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            @Suppress("DEPRECATION")
+            builder.setPriority(Notification.PRIORITY_LOW)
+        }
         return builder.build()
     }
 
@@ -517,6 +560,9 @@ class MediaPlaybackService : Service() {
         ).apply {
             description = "Menjaga pemutaran media dPlayer saat aplikasi di latar belakang"
             setShowBadge(false)
+            setSound(null, null)
+            enableVibration(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.createNotificationChannel(channel)

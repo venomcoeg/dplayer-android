@@ -247,19 +247,60 @@ class VideoSession extends ChangeNotifier {
   /// Hands playback from the WebView to native audio when the app goes to the
   /// background / screen turns off (but not while entering PiP).
   Future<void> _enterBackgroundAudio() async {
-    if (_usingBackgroundAudio) return;
+    if (_usingBackgroundAudio) {
+      debugPrint('[BG_AUDIO] HANDOFF_SKIP reason=alreadyUsingBackgroundAudio');
+      return;
+    }
     final video = _video;
     final controller = _controller;
-    if (video == null || controller == null) return;
-    if (!isPlaying && !_wasPlayingBeforeLifecycle) return;
+    if (video == null || controller == null) {
+      debugPrint('[BG_AUDIO] HANDOFF_SKIP reason=noActiveVideo');
+      return;
+    }
+    if (_pip.isInPip.value || _pip.isEnteringPip) {
+      debugPrint(
+        '[BG_AUDIO] HANDOFF_SKIP reason=pipTransition '
+        'inPip=${_pip.isInPip.value} isEnteringPip=${_pip.isEnteringPip}',
+      );
+      return;
+    }
+    if (!isPlaying && !_wasPlayingBeforeLifecycle) {
+      debugPrint('[BG_AUDIO] HANDOFF_SKIP reason=notPlaying');
+      return;
+    }
 
     final positionMs =
         (controller.currentTime * 1000).round().clamp(0, 1 << 62).toInt();
     final generation = ++_handoffGeneration;
     _usingBackgroundAudio = true;
     _wasPlayingBeforeLifecycle = true;
+    debugPrint(
+      '[BG_AUDIO] HANDOFF_START videoId=${video.id} '
+      'positionMs=$positionMs isEnteringPip=${_pip.isEnteringPip}',
+    );
 
     try {
+      // Start the native foreground MediaPlaybackService FIRST, before
+      // BackgroundAudioService.play() calls getManifest(), so the foreground
+      // notification is already showing "BG: Resolving..." while the stream
+      // URL is being resolved.
+      final nativeStarted = await _pip.startBackgroundPlaybackService(
+        playing: true,
+        videoId: video.id,
+        title: video.title,
+        artist: video.channelName,
+        positionMs: positionMs,
+        status: 'BG: Resolving...',
+      );
+      debugPrint(
+        '[BG_AUDIO] NATIVE_SERVICE_START_REQUESTED ok=$nativeStarted '
+        'videoId=${video.id} status="BG: Resolving..."',
+      );
+      if (generation != _handoffGeneration) {
+        debugPrint('[BG_AUDIO] HANDOFF_CANCELLED stage=afterNativeStart');
+        return;
+      }
+
       // Persist the exact WebView position before pausing it.
       await _pip.savePlaybackState(
         videoId: video.id,
@@ -267,7 +308,10 @@ class VideoSession extends ChangeNotifier {
         artist: video.channelName,
         positionMs: positionMs,
       );
-      if (generation != _handoffGeneration) return;
+      if (generation != _handoffGeneration) {
+        debugPrint('[BG_AUDIO] HANDOFF_CANCELLED stage=afterSavePosition');
+        return;
+      }
 
       // Pause WebView so audio is not played twice (WebView audio is often
       // blocked or paused by Android in the background anyway).
@@ -283,8 +327,12 @@ class VideoSession extends ChangeNotifier {
         title: video.title,
         artist: video.channelName,
       );
-      if (generation != _handoffGeneration) return;
+      if (generation != _handoffGeneration) {
+        debugPrint('[BG_AUDIO] HANDOFF_CANCELLED stage=afterPlay');
+        return;
+      }
       if (started) {
+        debugPrint('[BG_AUDIO] HANDOFF_OK videoId=${video.id}');
         await _pip.setPlaying(
           true,
           videoId: video.id,
@@ -293,6 +341,10 @@ class VideoSession extends ChangeNotifier {
           positionMs: positionMs,
         );
       } else {
+        debugPrint(
+          '[BG_AUDIO] HANDOFF_FAILED videoId=${video.id} '
+          'reason=backgroundAudioPlayReturnedFalse',
+        );
         _usingBackgroundAudio = false;
         await _pip.setPlaying(
           false,
@@ -302,7 +354,8 @@ class VideoSession extends ChangeNotifier {
           positionMs: positionMs,
         );
       }
-    } catch (_) {
+    } catch (error) {
+      debugPrint('[BG_AUDIO] BG_ERROR: handoff failed: $error');
       if (generation == _handoffGeneration) {
         _usingBackgroundAudio = false;
       }
@@ -480,10 +533,17 @@ class VideoSession extends ChangeNotifier {
       case AppLifecycleState.inactive:
         if (_pip.isInPip.value) {
           // Do NOT call pauseVideo() while the activity is in PiP mode.
+          debugPrint(
+            '[BG_AUDIO] LIFECYCLE_INACTIVE reason=inPip delivery=resumePlayback',
+          );
           resumePlaybackIfNeeded();
           return;
         }
         _wasPlayingBeforeLifecycle = isPlaying;
+        debugPrint(
+          '[BG_AUDIO] LIFECYCLE_INACTIVE isPlaying=$isPlaying '
+          'isEnteringPip=${_pip.isEnteringPip}',
+        );
         break;
       case AppLifecycleState.paused:
         _isAppInBackground = true;
@@ -495,21 +555,43 @@ class VideoSession extends ChangeNotifier {
                 .round()
                 .clamp(0, 1 << 62)
                 .toInt();
+        final playingNow = isPlaying;
+        final inPip = _pip.isInPip.value;
+        final enteringPip = _pip.isEnteringPip;
         debugPrint(
-          '[BG_AUDIO] LIFECYCLE_PAUSED isPlaying=$isPlaying '
-          'isEnteringPip=${_pip.isEnteringPip} '
+          '[BG_AUDIO] LIFECYCLE_PAUSED isPlaying=$playingNow '
+          'isEnteringPip=$enteringPip inPip=$inPip '
           'lastVideoId=${logVideo?.id ?? _backgroundAudio.currentVideoId ?? ''} '
           'lastPositionMs=$logPositionMs',
         );
-        if (_pip.isInPip.value) {
+        if (inPip) {
           // Do NOT switch to native audio while in PiP mode.
+          debugPrint(
+            '[BG_AUDIO] LIFECYCLE_PAUSED skip background audio reason=inPip',
+          );
           resumePlaybackIfNeeded();
           return;
         }
-        if (isPlaying || _wasPlayingBeforeLifecycle) {
+        if (enteringPip) {
+          // Back 2x / explicit PiP transition: keep WebView playback for PiP.
+          debugPrint(
+            '[BG_AUDIO] LIFECYCLE_PAUSED skip background audio '
+            'reason=enteringPip',
+          );
+          if (playingNow) _wasPlayingBeforeLifecycle = true;
+          return;
+        }
+        if (playingNow || _wasPlayingBeforeLifecycle) {
           _wasPlayingBeforeLifecycle = true;
+          debugPrint(
+            '[BG_AUDIO] LIFECYCLE_PAUSED handoff -> native background audio',
+          );
           unawaited(_enterBackgroundAudio());
         } else {
+          debugPrint(
+            '[BG_AUDIO] LIFECYCLE_PAUSED skip background audio '
+            'reason=notPlaying',
+          );
           _wasPlayingBeforeLifecycle = false;
         }
         break;
@@ -523,12 +605,24 @@ class VideoSession extends ChangeNotifier {
       case AppLifecycleState.resumed:
         _isAppInBackground = false;
         if (_usingBackgroundAudio || _backgroundAudio.isActive) {
+          debugPrint(
+            '[BG_AUDIO] LIFECYCLE_RESUMED restore WebView from native audio',
+          );
           _wasPlayingBeforeLifecycle = false;
           unawaited(_restoreFromBackgroundAudio());
           return;
         }
         if (_pip.isInPip.value || _wasPlayingBeforeLifecycle) {
+          debugPrint(
+            '[BG_AUDIO] LIFECYCLE_RESUMED resume WebView playback '
+            'inPip=${_pip.isInPip.value} '
+            'wasPlaying=${_wasPlayingBeforeLifecycle}',
+          );
           resumePlaybackIfNeeded();
+        } else {
+          debugPrint(
+            '[BG_AUDIO] LIFECYCLE_RESUMED no background handoff active',
+          );
         }
         _wasPlayingBeforeLifecycle = false;
         break;
