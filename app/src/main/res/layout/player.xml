@@ -144,7 +144,7 @@
                                 android:marqueeRepeatLimit="marquee_forever"
                                 android:scrollHorizontally="true"
                                 android:singleLine="true"
-                                android:textColor="@android:color/white"
+                                android:textColor="@color/dplayer_text_primary_color"
                                 android:textSize="15sp"
                                 android:textStyle="bold"
                                 tools:ignore="RtlHardcoded"
@@ -159,7 +159,7 @@
                                 android:marqueeRepeatLimit="marquee_forever"
                                 android:scrollHorizontally="true"
                                 android:singleLine="true"
-                                android:textColor="@android:color/white"
+                                android:textColor="@color/dplayer_text_primary_color"
                                 android:textSize="12sp"
                                 tools:text="The Video Artist  LONG very LONG very Long" />
 
@@ -182,7 +182,7 @@
                                 android:minWidth="0dp"
                                 android:padding="@dimen/player_main_buttons_padding"
                                 android:singleLine="true"
-                                android:textColor="@android:color/white"
+                                android:textColor="@color/dplayer_text_primary_color"
                                 android:textStyle="bold"
                                 android:visibility="gone"
                                 tools:ignore="HardcodedText,RtlHardcoded"
@@ -201,7 +201,7 @@
                         android:gravity="center"
                         android:minWidth="0dp"
                         android:padding="@dimen/player_main_buttons_padding"
-                        android:textColor="@android:color/white"
+                        android:textColor="@color/dplayer_text_primary_color"
                         android:textStyle="bold"
                         tools:ignore="HardcodedText,RtlHardcoded"
                         tools:text="720p" />
@@ -215,7 +215,7 @@
                         android:gravity="center"
                         android:minWidth="0dp"
                         android:padding="@dimen/player_main_buttons_padding"
-                        android:textColor="@android:color/white"
+                        android:textColor="@color/dplayer_text_primary_color"
                         android:textStyle="bold"
                         tools:ignore="RtlHardcoded,RtlSymmetry"
                         tools:text="1x" />
@@ -292,7 +292,7 @@
                         android:gravity="center"
                         android:minWidth="50dp"
                         android:padding="@dimen/player_main_buttons_padding"
-                        android:textColor="@android:color/white"
+                        android:textColor="@color/dplayer_text_primary_color"
                         android:textStyle="bold"
                         tools:ignore="HardcodedText,RtlHardcoded"
                         tools:text="FIT" />
@@ -314,7 +314,7 @@
                             android:minWidth="50dp"
                             android:minHeight="35dp"
                             android:padding="@dimen/player_main_buttons_padding"
-                            android:textColor="@android:color/white"
+                            android:textColor="@color/dplayer_text_primary_color"
                             android:textStyle="bold"
                             tools:ignore="RelativeOverlap,RtlHardcoded"
                             tools:text="English" />
@@ -427,7 +427,7 @@
                         android:paddingRight="5dp"
                         android:paddingBottom="2dp"
                         android:gravity="center"
-                        android:textColor="@android:color/white"
+                        android:textColor="@color/dplayer_text_primary_color"
                         android:textSize="12sp"
                         android:visibility="gone"
                         tools:ignore="RtlHardcoded"
@@ -442,7 +442,7 @@
                         android:paddingLeft="5dp"
                         android:paddingRight="5dp"
                         android:paddingBottom="2dp"
-                        android:textColor="@android:color/white"
+                        android:textColor="@color/dplayer_text_primary_color"
                         android:textSize="18sp"
                         android:textStyle="bold"
                         android:visibility="gone"
@@ -482,13 +482,14 @@
                     android:gravity="center"
                     android:minHeight="30dp"
                     android:text="-:--:--"
-                    android:textColor="@android:color/white"
+                    android:textColor="@color/dplayer_text_primary_color"
                     tools:ignore="HardcodedText"
                     tools:text="1:06:29" />
 
                 <org.schabi.newpipe.views.ChaptersSeekBar
                     android:id="@+id/playbackSeekBar"
                     style="@style/Widget.AppCompat.SeekBar"
+                    android:progressDrawable="@drawable/progress_youtube_horizontal_dark"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_gravity="center"
@@ -504,7 +505,7 @@
                     android:layout_height="match_parent"
                     android:gravity="center"
                     android:text="-:--:--"
-                    android:textColor="@android:color/white"
+                    android:textColor="@color/dplayer_text_primary_color"
                     tools:ignore="HardcodedText"
                     tools:text="1:23:49" />
 
@@ -518,7 +519,7 @@
                     android:paddingRight="4dp"
                     android:text="@string/duration_live"
                     android:textAllCaps="true"
-                    android:textColor="@android:color/white"
+                    android:textColor="@color/dplayer_text_primary_color"
                     android:visibility="gone"
                     tools:ignore="HardcodedText,RtlHardcoded,RtlSymmetry" />
 
@@ -597,7 +598,7 @@
         android:id="@+id/itemsListPanel"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@color/queue_background_color"
+        android:background="@drawable/dplayer_sheet_background"
         android:visibility="gone"
         tools:visibility="visible">
 
@@ -619,7 +620,7 @@
                 android:ellipsize="end"
                 android:maxLines="2"
                 android:text="@string/chapters"
-                android:textColor="@android:color/white"
+                android:textColor="@color/dplayer_text_primary_color"
                 android:visibility="gone" />
 
             <androidx.appcompat.widget.AppCompatImageButton
@@ -666,7 +667,7 @@
                 android:layout_toStartOf="@id/addToPlaylistButton"
                 android:layout_toEndOf="@id/shuffleButton"
                 android:gravity="center"
-                android:textColor="@android:color/white" />
+                android:textColor="@color/dplayer_text_primary_color" />
 
             <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/addToPlaylistButton"
@@ -723,7 +724,7 @@
             android:id="@+id/loading_panel"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="@android:color/black"
+            android:background="@color/dplayer_background_color"
             tools:visibility="gone">
 
             <ProgressBar

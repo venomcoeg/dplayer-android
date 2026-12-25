@@ -3,7 +3,7 @@
 
     <!-- Follows service's primary color -->
     <style name="ServiceColoredButton" parent="Widget.AppCompat.Button.Colored">
-        <item name="colorButtonNormal">?attr/colorPrimary</item>
+        <item name="colorButtonNormal">@color/dplayer_accent_color</item>
         <item name="android:textColor">@color/subscribe_text_color</item>
         <item name="colorControlHighlight">@color/dark_ripple_color</item>
     </style>
@@ -48,6 +48,8 @@
         <item name="colorPrimary">@color/dark_youtube_primary_color</item>
         <item name="colorPrimaryDark">@color/dark_youtube_primary_color</item>
         <item name="colorAccent">@color/dark_settings_accent_color</item>
+        <item name="android:windowBackground">@drawable/dplayer_dialog_background</item>
+        <item name="windowBackground">@drawable/dplayer_dialog_background</item>
     </style>
 
     <style name="PlayQueueItemTextTheme">
@@ -66,7 +68,9 @@
         <item name="tint">?attr/actionColor</item>
     </style>
 
-    <style name="DarkPopupMenu" parent="ThemeOverlay.AppCompat.Dark.ActionBar" />
+    <style name="DarkPopupMenu" parent="ThemeOverlay.AppCompat.Dark.ActionBar">
+        <item name="android:popupBackground">@drawable/dplayer_dialog_background</item>
+    </style>
 
     <style name="ToolbarTheme" parent="ThemeOverlay.AppCompat.Dark.ActionBar">
         <item name="popupTheme">@style/ToolbarPopupTheme</item>
@@ -76,7 +80,8 @@
         <item name="iconTint">?attr/actionColor</item>
     </style>
     <style name="ToolbarPopupTheme" parent="ThemeOverlay.AppCompat.DayNight.ActionBar">
-        <item name="tint">@color/contrastColor</item>
+        <item name="tint">@color/dplayer_text_primary_color</item>
+        <item name="android:popupBackground">@drawable/dplayer_dialog_background</item>
     </style>
     <style name="ContrastToolbarTheme" parent="ThemeOverlay.AppCompat.DayNight.ActionBar">
         <item name="popupTheme">@style/ToolbarPopupTheme</item>

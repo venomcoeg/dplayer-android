@@ -98,7 +98,11 @@
         android:layout_below="@id/itemCommentContentView"
         android:layout_alignParentEnd="true"
         android:layout_marginStart="@dimen/video_item_detail_heart_margin"
-        android:minHeight="0dp"
+        android:background="@drawable/dplayer_pill_surface_ripple"
+        android:minHeight="32dp"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:textColor="@color/dplayer_text_secondary_color"
         tools:text="543 replies" />
 
 </RelativeLayout>

@@ -10,12 +10,17 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_alignParentTop="true"
-        android:background="?attr/colorPrimary"
-        app:tabRippleColor="@color/white"
-        app:tabIconTint="@color/white"
-        app:tabIndicatorColor="@color/white"
+        android:background="@drawable/dplayer_sheet_background"
+        android:elevation="4dp"
+        app:tabBackground="@android:color/transparent"
         app:tabGravity="fill"
-        app:tabMinWidth="60dp" />
+        app:tabIconTint="@color/dplayer_text_secondary_color"
+        app:tabIndicatorColor="@color/dplayer_accent_color"
+        app:tabIndicatorHeight="3dp"
+        app:tabMinWidth="60dp"
+        app:tabRippleColor="@color/dark_ripple_color"
+        app:tabSelectedTextColor="@color/dplayer_text_primary_color"
+        app:tabTextColor="@color/dplayer_text_secondary_color" />
 
     <androidx.viewpager.widget.ViewPager
         android:id="@+id/pager"

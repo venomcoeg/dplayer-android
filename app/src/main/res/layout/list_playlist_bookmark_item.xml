@@ -20,7 +20,10 @@
         android:layout_marginRight="@dimen/video_item_search_image_right_margin"
         android:scaleType="centerCrop"
         android:src="@drawable/placeholder_thumbnail_playlist"
-        tools:ignore="RtlHardcoded" />
+        tools:ignore="RtlHardcoded"
+        android:background="@drawable/dplayer_thumbnail_outline"
+        android:clipToOutline="true"
+        android:outlineProvider="background" />
 
     <org.schabi.newpipe.views.NewPipeTextView
         android:id="@+id/itemStreamCountView"

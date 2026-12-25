@@ -9,22 +9,23 @@
     <org.schabi.newpipe.views.NewPipeEditText
         android:id="@+id/toolbar_search_edit_text"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
+        android:layout_height="40dp"
         android:layout_gravity="center_vertical"
-        android:layout_marginTop="4dp"
-        android:layout_marginRight="48dp"
-        android:layout_marginBottom="4dp"
-        android:background="@null"
+        android:layout_marginStart="8dp"
+        android:layout_marginEnd="48dp"
+        android:background="@drawable/dplayer_search_pill"
         android:focusable="true"
         android:focusableInTouchMode="true"
         android:hint="@string/search"
-        android:textColor="?attr/toolbarSearchColor"
         android:imeOptions="actionSearch|flagNoFullscreen"
         android:inputType="textFilter|textNoSuggestions"
         android:maxLines="1"
         android:nextFocusDown="@+id/suggestions_list"
-        android:theme="@style/ToolbarSearchInputTheme"
-        tools:ignore="RtlHardcoded" />
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:textColor="@color/dplayer_text_primary_color"
+        android:textColorHint="@color/dplayer_text_secondary_color"
+        android:theme="@style/ToolbarSearchInputTheme" />
 
     <FrameLayout
         android:id="@+id/toolbar_search_clear"

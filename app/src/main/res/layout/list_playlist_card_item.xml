@@ -15,13 +15,16 @@
         android:id="@+id/itemThumbnailView"
         android:layout_width="0dp"
         android:layout_height="0dp"
-        android:scaleType="fitStart"
+        android:scaleType="centerCrop"
         android:src="@drawable/placeholder_thumbnail_playlist"
         app:layout_constraintDimensionRatio="16:9"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent"
-        tools:ignore="RtlHardcoded" />
+        tools:ignore="RtlHardcoded"
+        android:background="@drawable/dplayer_thumbnail_outline"
+        android:clipToOutline="true"
+        android:outlineProvider="background" />
 
     <View
         android:id="@+id/videoCountOverlay"

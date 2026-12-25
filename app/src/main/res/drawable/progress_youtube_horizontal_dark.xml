@@ -2,13 +2,15 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:id="@android:id/background">
         <shape>
-            <solid android:color="@color/dark_ripple_color" />
+            <solid android:color="@color/dplayer_surface_secondary_color" />
+            <corners android:radius="@dimen/dplayer_badge_radius" />
         </shape>
     </item>
     <item android:id="@android:id/progress">
         <clip>
             <shape>
-                <solid android:color="@color/dark_youtube_primary_color" />
+                <solid android:color="@color/dplayer_accent_color" />
+                <corners android:radius="@dimen/dplayer_badge_radius" />
             </shape>
         </clip>
     </item>
