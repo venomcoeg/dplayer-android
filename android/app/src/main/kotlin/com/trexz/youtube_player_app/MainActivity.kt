@@ -30,6 +30,7 @@ class MainActivity : FlutterActivity() {
         private const val ACTION_PIP_TOGGLE = "com.trexz.youtube_player_app.PIP_TOGGLE_PLAYBACK"
         private const val PIP_TOGGLE_REQUEST_CODE = 1001
         private const val PIP_ENTER_FALLBACK_MS = 1000L
+        private const val BACKGROUND_VISIBILITY_INTERVAL_MS = 1500L
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -38,7 +39,18 @@ class MainActivity : FlutterActivity() {
     private var isInPipMode = false
     private var isEnteringPip = false
     private var isPlaying = false
+    private var isActivityInForeground = false
+    private var backgroundPlaybackServiceStarted = false
+    private var backgroundVisibilityOverride = false
     private var receiverRegistered = false
+
+    private val backgroundVisibilityRunnable = object : Runnable {
+        override fun run() {
+            if (!backgroundVisibilityOverride) return
+            applyBackgroundVisibilityOverride(true)
+            mainHandler.postDelayed(this, BACKGROUND_VISIBILITY_INTERVAL_MS)
+        }
+    }
 
     /// Native PiP RemoteAction taps are forwarded to Flutter, which calls
     /// playVideo() / pauseVideo() on the YouTube player controller.
@@ -71,6 +83,10 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        isActivityInForeground = false
+        isPlaying = false
+        syncBackgroundPlaybackState()
+        mainHandler.removeCallbacks(backgroundVisibilityRunnable)
         if (receiverRegistered) {
             try {
                 unregisterReceiver(pipToggleReceiver)
@@ -109,6 +125,7 @@ class MainActivity : FlutterActivity() {
                 // action icon stay in sync with actual playback.
                 "updatePipPlayback" -> {
                     isPlaying = call.argument<Boolean>("playing") ?: false
+                    syncBackgroundPlaybackState()
                     updatePipParams()
                     result.success(true)
                 }
@@ -152,6 +169,133 @@ class MainActivity : FlutterActivity() {
             }
         }
     }
+
+    private fun syncBackgroundPlaybackState() {
+        val shouldRunInBackground = isPlaying &&
+            !isActivityInForeground &&
+            !isInPipMode &&
+            !isEnteringPip &&
+            !isFinishing &&
+            !isDestroyed
+
+        if (shouldRunInBackground) {
+            startBackgroundPlaybackService()
+        } else {
+            stopBackgroundPlaybackService()
+        }
+        setBackgroundVisibilityOverride(shouldRunInBackground)
+    }
+
+    private fun startBackgroundPlaybackService() {
+        if (backgroundPlaybackServiceStarted) return
+        val serviceIntent = Intent(this, MediaPlaybackService::class.java)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(serviceIntent)
+            } else {
+                startService(serviceIntent)
+            }
+            backgroundPlaybackServiceStarted = true
+        } catch (_: Exception) {
+            // Jangan crash Activity jika Android menolak start foreground service.
+            backgroundPlaybackServiceStarted = false
+        }
+    }
+
+    private fun stopBackgroundPlaybackService() {
+        try {
+            stopService(Intent(this, MediaPlaybackService::class.java))
+        } catch (_: Exception) {
+            // Service mungkin sudah dihentikan sistem.
+        }
+        backgroundPlaybackServiceStarted = false
+    }
+
+    private fun setBackgroundVisibilityOverride(enabled: Boolean) {
+        backgroundVisibilityOverride = enabled
+        mainHandler.removeCallbacks(backgroundVisibilityRunnable)
+        applyBackgroundVisibilityOverride(enabled)
+        if (enabled) {
+            mainHandler.postDelayed(
+                backgroundVisibilityRunnable,
+                BACKGROUND_VISIBILITY_INTERVAL_MS,
+            )
+        }
+    }
+
+    private fun applyBackgroundVisibilityOverride(enabled: Boolean) {
+        val root = window?.decorView ?: return
+        updateWebViewVisibility(root, enabled)
+        root.post {
+            if (!isFinishing && !isDestroyed && backgroundVisibilityOverride == enabled) {
+                updateWebViewVisibility(root, enabled)
+            }
+        }
+    }
+
+    private fun updateWebViewVisibility(view: View, enabled: Boolean) {
+        if (view is WebView) {
+            try {
+                if (enabled) {
+                    view.onResume()
+                    view.resumeTimers()
+                }
+                view.evaluateJavascript(backgroundVisibilityScript(enabled), null)
+            } catch (_: Exception) {
+                // WebView mungkin belum selesai dibuat atau sedang teardown.
+            }
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                updateWebViewVisibility(view.getChildAt(i), enabled)
+            }
+        }
+    }
+
+    private fun backgroundVisibilityScript(enabled: Boolean): String = """
+        (function () {
+          const active = $enabled;
+          window.__dplayerBackgroundPlayActive = active;
+          if (!window.__dplayerVisibilityOverrideInstalled) {
+            const hiddenDescriptor = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
+            const stateDescriptor = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
+            try {
+              Object.defineProperty(document, 'hidden', {
+                configurable: true,
+                get: function () {
+                  if (window.__dplayerBackgroundPlayActive) return false;
+                  return hiddenDescriptor && hiddenDescriptor.get
+                    ? hiddenDescriptor.get.call(this)
+                    : false;
+                }
+              });
+              Object.defineProperty(document, 'visibilityState', {
+                configurable: true,
+                get: function () {
+                  if (window.__dplayerBackgroundPlayActive) return 'visible';
+                  return stateDescriptor && stateDescriptor.get
+                    ? stateDescriptor.get.call(this)
+                    : 'visible';
+                }
+              });
+              document.addEventListener('visibilitychange', function (event) {
+                if (window.__dplayerBackgroundPlayActive) {
+                  event.stopImmediatePropagation();
+                }
+              }, true);
+              window.__dplayerVisibilityOverrideInstalled = true;
+            } catch (_) {
+              // Browser bisa menolak override property pada versi tertentu.
+            }
+          }
+          if (!active) {
+            try {
+              delete document.hidden;
+              delete document.visibilityState;
+            } catch (_) {}
+          }
+        })();
+    """.trimIndent()
 
     private fun buildPipParams(): PictureInPictureParams {
         val toggleIntent = Intent(ACTION_PIP_TOGGLE).setPackage(packageName)
@@ -275,6 +419,7 @@ class MainActivity : FlutterActivity() {
         isInPipMode = isInPictureInPictureMode
         // Selalu lepas kunci transisi, baik saat masuk maupun keluar PiP.
         isEnteringPip = false
+        syncBackgroundPlaybackState()
         if (isInPictureInPictureMode) {
             // Jangan jeda video di PiP: sentuhan ke WebView diblokir Android,
             // sehingga kontrol Play/Pause lewat RemoteAction native.
@@ -296,6 +441,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onPause() {
         super.onPause()
+        isActivityInForeground = false
+        syncBackgroundPlaybackState()
         // WebView dapat menjeda media saat Activity masuk background, bahkan
         // tanpa PiP. Pertahankan audio/video jika playback memang sedang jalan.
         if (isPlaying || isInPipMode || isEnteringPip) {
@@ -313,6 +460,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        isActivityInForeground = true
+        syncBackgroundPlaybackState()
         if (!isInPipMode) isEnteringPip = false
         if (isInPipMode) {
             try {
