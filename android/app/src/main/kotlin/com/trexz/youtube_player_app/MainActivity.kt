@@ -102,15 +102,14 @@ class MainActivity : FlutterActivity() {
                 // wanted, i.e. whether a video is currently loaded.
                 "setPipAllowed" -> {
                     isPipAllowed = call.argument<Boolean>("allowed") ?: false
+                    updatePipParams()
                     result.success(true)
                 }
-                // Flutter mirrors the player state so the PiP action icon
-                // switches between Play and Pause.
+                // Flutter mirrors the player state so auto-PiP and the PiP
+                // action icon stay in sync with actual playback.
                 "updatePipPlayback" -> {
                     isPlaying = call.argument<Boolean>("playing") ?: false
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPipMode) {
-                        updatePipActions()
-                    }
+                    updatePipParams()
                     result.success(true)
                 }
                 else -> result.notImplemented()
@@ -181,8 +180,8 @@ class MainActivity : FlutterActivity() {
             .setAspectRatio(Rational(16, 9))
             .setActions(listOf(action))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // Android 12+: transisi otomatis ke PiP saat Home/swipe up.
-            builder.setAutoEnterEnabled(isPipAllowed)
+            // Android 12+: auto-enter hanya saat player benar-benar sedang play.
+            builder.setAutoEnterEnabled(isPipAllowed && isPlaying)
         }
         return builder.build()
     }
@@ -216,14 +215,19 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun updatePipActions() {
+    private fun updatePipParams() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        if (!isInPipMode || isFinishing || isDestroyed) return
+        if (isFinishing || isDestroyed) return
         try {
             setPictureInPictureParams(buildPipParams())
         } catch (e: Exception) {
             // Activity sudah keluar dari mode PiP / sedang transisi.
         }
+    }
+
+    private fun updatePipActions() {
+        if (!isInPipMode) return
+        updatePipParams()
     }
 
     /// WebView.pauseTimers() bersifat global per proses; pastikan tidak ada
@@ -252,10 +256,12 @@ class MainActivity : FlutterActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        // Auto-enter PiP saat user tekan home, hanya jika ada video aktif.
-        // Tidak ada pemutaran yang dijeda di sini; WebView tetap dilanjutkan.
+        // Android 12+ memakai setAutoEnterEnabled yang sudah disinkronkan
+        // dengan state play/pause. Android 8-11 masuk PiP secara eksplisit.
+        // Jangan mencoba masuk saat pause, atau saat PiP/transisi sudah berjalan.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            isPipAllowed && !isInPipMode && !isEnteringPip
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
+            isPipAllowed && isPlaying && !isInPipMode && !isEnteringPip
         ) {
             enterPip()
         }
@@ -290,13 +296,13 @@ class MainActivity : FlutterActivity() {
 
     override fun onPause() {
         super.onPause()
-        // Saat masuk/berada di PiP jangan forward lifecycle inactive/paused
-        // ke Flutter maupun platform view (bisa mem-pause WebView & timers).
-        if (isInPipMode || isEnteringPip) {
+        // WebView dapat menjeda media saat Activity masuk background, bahkan
+        // tanpa PiP. Pertahankan audio/video jika playback memang sedang jalan.
+        if (isPlaying || isInPipMode || isEnteringPip) {
             try {
                 resumeWebViewPlayback()
             } catch (e: Exception) {
-                // Abaikan error WebView saat transisi.
+                // Abaikan error WebView saat transisi/background.
             }
         }
     }
