@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -17,10 +18,25 @@ import 'pip_service.dart';
 class BackgroundAudioService {
   BackgroundAudioService._() {
     _processingSubscription = _player.processingStateStream.listen((state) {
+      debugPrint(
+        '[BG_AUDIO] PROCESSING_STATE state=${state.name} '
+        'playing=${_player.playing} volume=${_safeVolume()}',
+      );
       if (state == ProcessingState.completed) {
         unawaited(_handleCompleted());
       }
     });
+    _playerStateSubscription = _player.playerStateStream.listen(_onPlayerState);
+    _positionSubscription = _player.positionStream.listen(_onPosition);
+    _playbackEventSubscription = _player.playbackEventStream.listen(
+      _onPlaybackEvent,
+      onError: (Object error, StackTrace stackTrace) {
+        debugPrint(
+          '[BG_AUDIO] BG_ERROR: playbackEventStream error: '
+          '${_formatError(error)}\n$stackTrace',
+        );
+      },
+    );
     _errorSubscription = _player.errorStream.listen(_handlePlayerError);
   }
 
@@ -61,9 +77,15 @@ class BackgroundAudioService {
     // Android MediaPlaybackService owns audio focus and wake lock.
     handleInterruptions: false,
     handleAudioSessionActivation: false,
+    // Send YouTube CDN headers directly through ExoPlayer instead of the
+    // cleartext localhost proxy used by just_audio by default.
+    useProxyForRequestHeaders: false,
   );
 
   StreamSubscription<ProcessingState>? _processingSubscription;
+  StreamSubscription<PlayerState>? _playerStateSubscription;
+  StreamSubscription<Duration>? _positionSubscription;
+  StreamSubscription<PlaybackEvent>? _playbackEventSubscription;
   StreamSubscription<PlayerException>? _errorSubscription;
   Timer? _positionTimer;
 
@@ -75,6 +97,12 @@ class BackgroundAudioService {
   bool _hasSource = false;
   bool _recovering = false;
   bool _disposed = false;
+  bool _audioSessionConfigured = false;
+  bool _lastReportedPlaying = false;
+  String _lastReportedProcessingState = '';
+  String? _lastReportedError;
+  String? _lastPlaybackError;
+  DateTime _lastPositionLogAt = DateTime.fromMillisecondsSinceEpoch(0);
   int _operationToken = 0;
 
   /// Whether a stream is currently loaded in the native player.
@@ -126,10 +154,14 @@ class BackgroundAudioService {
     _videoId = targetVideoId;
 
     final token = ++_operationToken;
+    _lastPlaybackError = null;
     final requestedPosition =
         _clampDuration(position ?? (_hasSource ? _player.position : _lastPosition));
 
     try {
+      await _prepareForPlayback('play');
+      if (token != _operationToken) return false;
+
       final sameSource = _hasSource && _loadedVideoId == targetVideoId;
       if (!sameSource) {
         final loaded = await _loadSource(
@@ -137,7 +169,10 @@ class BackgroundAudioService {
           requestedPosition,
           token: token,
         );
-        if (!loaded || token != _operationToken) return false;
+        if (!loaded || token != _operationToken) {
+          if (!loaded) _reportPlaybackState(force: true);
+          return false;
+        }
       } else if (position != null) {
         await _player.seek(requestedPosition);
         if (token != _operationToken) return false;
@@ -146,6 +181,7 @@ class BackgroundAudioService {
 
       if (token != _operationToken) return false;
       _startPositionSync();
+      _logPlaybackDiagnostics('before_play videoId=$targetVideoId');
       debugPrint(
         '[BG_AUDIO] PLAYER_PLAY_CALLED videoId=$targetVideoId '
         'positionMs=${requestedPosition.inMilliseconds}',
@@ -157,6 +193,7 @@ class BackgroundAudioService {
       debugPrint('[BG_AUDIO] PLAYER_PLAY_OK videoId=$targetVideoId');
       _lastPosition = requestedPosition;
       await _persistPosition(force: true);
+      _schedulePlaybackProbe(token);
       return true;
     } on PlayerException catch (error) {
       return _failPlay(error, token);
@@ -167,19 +204,168 @@ class BackgroundAudioService {
     }
   }
 
+  /// Explicitly configures the Android audio session/attributes and volume
+  /// before every playback attempt. Native MediaPlaybackService owns focus,
+  /// so just_audio only needs the music/media attributes and volume 1.0.
+  Future<void> _prepareForPlayback(String reason) async {
+    if (!_audioSessionConfigured) {
+      try {
+        final session = await AudioSession.instance;
+        await session.configure(const AudioSessionConfiguration.music());
+        await _player.setAndroidAudioAttributes(
+          const AndroidAudioAttributes(
+            contentType: AndroidAudioContentType.music,
+            usage: AndroidAudioUsage.media,
+            flags: AndroidAudioFlags.none,
+          ),
+        );
+        _audioSessionConfigured = true;
+        debugPrint(
+          '[BG_AUDIO] AUDIO_SESSION_CONFIGURED category=playback '
+          'contentType=music usage=media gain=AUDIOFOCUS_GAIN',
+        );
+      } catch (error) {
+        debugPrint(
+          '[BG_AUDIO] BG_ERROR: audio session configure failed: '
+          '${_formatError(error)}',
+        );
+      }
+    }
+    try {
+      await _player.setVolume(1.0);
+      debugPrint(
+        '[BG_AUDIO] PLAYER_VOLUME_SET volume=${_safeVolume()} reason=$reason',
+      );
+    } catch (error) {
+      debugPrint(
+        '[BG_AUDIO] BG_ERROR: setVolume failed: ${_formatError(error)}',
+      );
+    }
+  }
+
   void _startPlayback(int token) {
     unawaited(
-      _player.play().catchError((Object error, StackTrace stackTrace) {
+      _player.play().then<void>((_) {
+        debugPrint(
+          '[BG_AUDIO] PLAYER_PLAY_FUTURE_DONE token=$token videoId=$_videoId',
+        );
         if (_disposed || token != _operationToken) return;
+        _reportPlaybackState(force: true);
+      }).catchError((Object error, StackTrace stackTrace) {
+        if (_disposed || token != _operationToken) return;
+        _lastPlaybackError = _shortError(error);
         debugPrint(
           '[BG_AUDIO] BG_ERROR: play() failed: ${_formatError(error)}\n'
           '$stackTrace',
         );
         _notifyStatus('BG Error: ${_shortError(error)}');
         _stopPositionSync();
+        _hasSource = false;
+        _loadedVideoId = null;
         unawaited(_safePause());
+        _reportPlaybackState(force: true);
       }),
     );
+  }
+
+  void _schedulePlaybackProbe(int token) {
+    Timer(const Duration(seconds: 1), () {
+      if (_disposed || token != _operationToken) return;
+      _logPlaybackDiagnostics('probe_1s');
+      _reportPlaybackState(force: true);
+    });
+  }
+
+  /// Handles the native media notification / Control Center Play action.
+  ///
+  /// If a valid source is still loaded it reuses it immediately; otherwise it
+  /// resolves the stream again for the last video and position, then plays.
+  Future<bool> handleRemotePlay({
+    String? videoId,
+    Duration? position,
+    String? title,
+    String? artist,
+  }) async {
+    if (_disposed) return false;
+    final targetId = (videoId ?? _videoId ?? _loadedVideoId)?.trim();
+    final reuseSource = targetId != null &&
+        targetId.isNotEmpty &&
+        _hasSource &&
+        _loadedVideoId == targetId &&
+        _player.processingState != ProcessingState.idle &&
+        _lastPlaybackError == null;
+    debugPrint(
+      '[BG_AUDIO] REMOTE_PLAY received from native '
+      'videoId=${targetId ?? ''} '
+      'positionMs=${position?.inMilliseconds} reuseSource=$reuseSource '
+      'hasSource=$_hasSource loadedVideoId=${_loadedVideoId ?? ''} '
+      'processingState=${_player.processingState.name} '
+      'playing=${_player.playing} volume=${_safeVolume()}',
+    );
+    if (targetId == null || targetId.isEmpty) {
+      debugPrint('[BG_AUDIO] BG_ERROR: remotePlay missing videoId');
+      _notifyStatus('BG Error: No video');
+      _reportPlaybackState(force: true);
+      return false;
+    }
+
+    if (reuseSource) {
+      debugPrint(
+        '[BG_AUDIO] REMOTE_PLAY reuse_loaded_source videoId=$targetId',
+      );
+    } else {
+      debugPrint(
+        '[BG_AUDIO] REMOTE_PLAY resolve_or_recover videoId=$targetId '
+        'positionMs=${(position ?? _lastPosition).inMilliseconds}',
+      );
+    }
+
+    var targetPosition = position;
+    if (targetPosition == null &&
+        reuseSource &&
+        _player.processingState == ProcessingState.completed) {
+      targetPosition = Duration.zero;
+    }
+    _notifyStatus('BG: Playing');
+    final started = await play(
+      videoId: targetId,
+      position: targetPosition ?? (reuseSource ? null : _lastPosition),
+      title: title,
+      artist: artist,
+    );
+    debugPrint(
+      '[BG_AUDIO] REMOTE_PLAY result started=$started videoId=$targetId '
+      'processingState=${_player.processingState.name} '
+      'playing=${_player.playing} volume=${_safeVolume()}',
+    );
+    // Always report the player's real state after a remote play attempt:
+    // unchanged deduped state (e.g. repeated Play while already playing)
+    // must still confirm STATE_PLAYING for the freshly reset native state.
+    _reportPlaybackState(force: true);
+    return started;
+  }
+
+  /// Handles the native media notification / Control Center Pause action.
+  Future<void> handleRemotePause() async {
+    debugPrint(
+      '[BG_AUDIO] REMOTE_PAUSE received from native '
+      'playing=${_player.playing} '
+      'processingState=${_player.processingState.name} '
+      'volume=${_safeVolume()}',
+    );
+    await pause();
+    _reportPlaybackState(force: true);
+  }
+
+  /// Handles the native media notification Stop action.
+  Future<void> handleRemoteStop() async {
+    debugPrint(
+      '[BG_AUDIO] REMOTE_STOP received from native '
+      'playing=${_player.playing} '
+      'processingState=${_player.processingState.name}',
+    );
+    await stop();
+    _reportPlaybackState(force: true);
   }
 
   /// Pauses native playback and saves the exact current position.
@@ -187,13 +373,18 @@ class BackgroundAudioService {
     if (_disposed) return;
     _operationToken++;
     _stopPositionSync();
+    _lastPlaybackError = null;
     try {
       await _persistPosition(force: true);
       await _player.pause();
       _notifyStatus('');
     } catch (error) {
+      _lastPlaybackError = _shortError(error);
       debugPrint('[BG_AUDIO] BG_ERROR: pause failed: ${_formatError(error)}');
       _notifyStatus('BG Error: ${_shortError(error)}');
+    } finally {
+      _logPlaybackDiagnostics('after_pause');
+      _reportPlaybackState(force: true);
     }
   }
 
@@ -202,6 +393,7 @@ class BackgroundAudioService {
     if (_disposed) return;
     _operationToken++;
     _stopPositionSync();
+    _lastPlaybackError = null;
     try {
       await _persistPosition(force: true);
       await _player.stop();
@@ -212,6 +404,7 @@ class BackgroundAudioService {
     } finally {
       _hasSource = false;
       _loadedVideoId = null;
+      _reportPlaybackState(force: true);
     }
   }
 
@@ -243,6 +436,15 @@ class BackgroundAudioService {
       await _processingSubscription?.cancel();
     } catch (_) {}
     try {
+      await _playerStateSubscription?.cancel();
+    } catch (_) {}
+    try {
+      await _positionSubscription?.cancel();
+    } catch (_) {}
+    try {
+      await _playbackEventSubscription?.cancel();
+    } catch (_) {}
+    try {
       await _errorSubscription?.cancel();
     } catch (_) {}
     try {
@@ -262,7 +464,10 @@ class BackgroundAudioService {
     for (var attempt = 0; attempt < 2; attempt++) {
       if (token != null && token != _operationToken) return false;
       final resolved = await _resolveAudioUrl(videoId);
-      if (resolved == null) continue;
+      if (resolved == null) {
+        _lastPlaybackError ??= 'resolve failed';
+        continue;
+      }
       if (token != null && token != _operationToken) return false;
       try {
         debugPrint(
@@ -277,13 +482,15 @@ class BackgroundAudioService {
         if (token != null && token != _operationToken) return false;
         _hasSource = true;
         _loadedVideoId = videoId;
+        _lastPlaybackError = null;
         debugPrint(
           '[BG_AUDIO] PLAYER_SET_URL_OK container=${resolved.container} '
-          'bitrate=${resolved.bitrate}',
+          'bitrate=${resolved.bitrate} durationMs=${_safeDurationMs()}',
         );
         _notifyStatus('BG: Stream ready');
         return true;
       } on PlayerException catch (error) {
+        _lastPlaybackError = _shortError(error);
         debugPrint(
           '[BG_AUDIO] BG_ERROR: setUrl PlayerException '
           '(attempt ${attempt + 1}): ${_formatError(error)}',
@@ -292,6 +499,7 @@ class BackgroundAudioService {
         _hasSource = false;
         _loadedVideoId = null;
       } on PlayerInterruptedException catch (error) {
+        _lastPlaybackError = _shortError(error);
         debugPrint(
           '[BG_AUDIO] BG_ERROR: setUrl interrupted '
           '(attempt ${attempt + 1}): ${_formatError(error)}',
@@ -300,6 +508,7 @@ class BackgroundAudioService {
         _hasSource = false;
         _loadedVideoId = null;
       } catch (error) {
+        _lastPlaybackError = _shortError(error);
         debugPrint(
           '[BG_AUDIO] BG_ERROR: setUrl failed '
           '(attempt ${attempt + 1}): ${_formatError(error)}',
@@ -379,15 +588,133 @@ class BackgroundAudioService {
   }
 
   void _handlePlayerError(PlayerException error) {
+    _lastPlaybackError = _shortError(error);
     debugPrint(
       '[BG_AUDIO] BG_ERROR: playerEvent: ${_formatError(error)}',
     );
     _notifyStatus('BG Error: ${_shortError(error)}');
+    _reportPlaybackState(force: true);
     final videoId = _videoId;
     if (_disposed || videoId == null || videoId.isEmpty || !_hasSource) {
       return;
     }
     unawaited(_recoverFromError(videoId));
+  }
+
+  void _onPlayerState(PlayerState state) {
+    final actuallyPlaying =
+        state.playing && state.processingState == ProcessingState.ready;
+    debugPrint(
+      '[BG_AUDIO] PLAYER_STATE playing=${state.playing} '
+      'processingState=${state.processingState.name} '
+      'actuallyPlaying=$actuallyPlaying '
+      'volume=${_safeVolume()} durationMs=${_safeDurationMs()} '
+      'positionMs=${_safePositionMs()}',
+    );
+    if (actuallyPlaying) _lastPlaybackError = null;
+    _reportPlaybackState();
+  }
+
+  void _onPosition(Duration position) {
+    final now = DateTime.now();
+    if (now.difference(_lastPositionLogAt) < const Duration(seconds: 1)) {
+      return;
+    }
+    _lastPositionLogAt = now;
+    debugPrint(
+      '[BG_AUDIO] POSITION posMs=${position.inMilliseconds} '
+      'durationMs=${_safeDurationMs()} '
+      'playing=${_player.playing} '
+      'processingState=${_player.processingState.name} '
+      'volume=${_safeVolume()}',
+    );
+  }
+
+  void _onPlaybackEvent(PlaybackEvent event) {
+    if (event.errorCode != null ||
+        (event.errorMessage != null && event.errorMessage!.isNotEmpty)) {
+      debugPrint(
+        '[BG_AUDIO] PLAYBACK_EVENT_ERROR code=${event.errorCode} '
+        'message=${event.errorMessage} '
+        'processingState=${event.processingState.name} '
+        'playing=${_player.playing}',
+      );
+    }
+  }
+
+  void _reportPlaybackState({bool force = false}) {
+    if (_disposed) return;
+    final state = _player.playerState;
+    final playing =
+        state.playing && state.processingState == ProcessingState.ready;
+    final processingState = state.processingState.name;
+    final error = playing ? null : _lastPlaybackError;
+    if (!force &&
+        playing == _lastReportedPlaying &&
+        processingState == _lastReportedProcessingState &&
+        error == _lastReportedError) {
+      return;
+    }
+    _lastReportedPlaying = playing;
+    _lastReportedProcessingState = processingState;
+    _lastReportedError = error;
+    debugPrint(
+      '[BG_AUDIO] REPORT_PLAYBACK_STATE playing=$playing '
+      'processingState=$processingState error=${error ?? ''}',
+    );
+    unawaited(
+      PipService.instance.reportBackgroundPlaybackState(
+        playing: playing,
+        processingState: processingState,
+        positionMs: _safePositionMs(),
+        error: error,
+      ),
+    );
+  }
+
+  void _logPlaybackDiagnostics(String tag) {
+    debugPrint(
+      '[BG_AUDIO] PLAYBACK_DIAGNOSTICS tag=$tag '
+      'volume=${_safeVolume()} '
+      'processingState=${_player.processingState.name} '
+      'playing=${_player.playing} '
+      'durationMs=${_safeDurationMs()} '
+      'positionMs=${_safePositionMs()} '
+      'hasSource=$_hasSource loadedVideoId=${_loadedVideoId ?? ''} '
+      'androidAudioSessionId=${_safeAudioSessionId()}',
+    );
+  }
+
+  double _safeVolume() {
+    try {
+      return _player.volume;
+    } catch (_) {
+      return -1;
+    }
+  }
+
+  int _safeDurationMs() {
+    try {
+      return _player.duration?.inMilliseconds ?? -1;
+    } catch (_) {
+      return -1;
+    }
+  }
+
+  int _safePositionMs() {
+    try {
+      return _player.position.inMilliseconds;
+    } catch (_) {
+      return -1;
+    }
+  }
+
+  int? _safeAudioSessionId() {
+    try {
+      return _player.androidAudioSessionId;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> _recoverFromError(String videoId) async {
@@ -412,6 +739,7 @@ class BackgroundAudioService {
       if (!loaded || token != _operationToken) return;
       if (wasPlaying) {
         _startPositionSync();
+        _logPlaybackDiagnostics('recover_before_play videoId=$videoId');
         _notifyStatus('BG: Playing');
         debugPrint('[BG_AUDIO] PLAYER_PLAY_CALLED videoId=$videoId (recover)');
         _startPlayback(token);
@@ -422,12 +750,14 @@ class BackgroundAudioService {
         await _player.pause();
       }
     } catch (error) {
+      _lastPlaybackError = _shortError(error);
       debugPrint(
         '[BG_AUDIO] BG_ERROR: recovery failed: ${_formatError(error)}',
       );
       _notifyStatus('BG Error: ${_shortError(error)}');
     } finally {
       _recovering = false;
+      _reportPlaybackState(force: true);
     }
   }
 
@@ -436,11 +766,15 @@ class BackgroundAudioService {
       debugPrint('[BG_AUDIO] PLAY_CANCELLED token=$token current=$_operationToken');
       return false;
     }
+    _lastPlaybackError = _shortError(error);
     debugPrint('[BG_AUDIO] BG_ERROR: play failed: ${_formatError(error)}');
     _notifyStatus('BG Error: ${_shortError(error)}');
     _stopPositionSync();
+    _hasSource = false;
+    _loadedVideoId = null;
     await _safePause();
     await _persistPosition(force: true);
+    _reportPlaybackState(force: true);
     return false;
   }
 
@@ -482,6 +816,7 @@ class BackgroundAudioService {
     } catch (_) {
       // Completion handling must never crash the app.
     }
+    _reportPlaybackState(force: true);
     final videoId = _videoId;
     if (videoId == null || videoId.isEmpty) return;
     try {

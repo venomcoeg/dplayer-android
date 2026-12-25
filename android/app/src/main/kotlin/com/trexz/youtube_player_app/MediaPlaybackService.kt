@@ -74,6 +74,8 @@ class MediaPlaybackService : Service() {
     }
     private var mediaSession: MediaSession? = null
     private var isPlaying = false
+    private var dartConfirmedPlaying = false
+    private var playbackError = ""
     private var videoId = ""
     private var title = "dPlayer"
     private var artist = "Background Play"
@@ -238,7 +240,10 @@ class MediaPlaybackService : Service() {
     private fun applyIntentExtras(intent: Intent?) {
         if (intent == null) return
         if (intent.hasExtra(EXTRA_PLAYING)) {
-            isPlaying = intent.getBooleanExtra(EXTRA_PLAYING, false)
+            val playing = intent.getBooleanExtra(EXTRA_PLAYING, false)
+            isPlaying = playing
+            playbackError = ""
+            if (!playing) dartConfirmedPlaying = false
         }
         intent.getStringExtra(EXTRA_VIDEO_ID)?.takeIf { it.isNotBlank() }?.let { videoId = it }
         intent.getStringExtra(EXTRA_TITLE)?.trim()?.takeIf { it.isNotBlank() }?.let { title = it }
@@ -269,11 +274,13 @@ class MediaPlaybackService : Service() {
     private fun handlePlay() {
         loadLastPlaybackState()
         isPlaying = true
+        dartConfirmedPlaying = false
+        playbackError = ""
         persistPlaybackState()
-        updateMediaSession()
         if (!isForeground) {
             if (!startAsForeground()) {
                 isPlaying = false
+                dartConfirmedPlaying = false
                 persistPlaybackState()
                 releaseWakeLock()
                 abandonAudioFocus()
@@ -281,16 +288,25 @@ class MediaPlaybackService : Service() {
                 return
             }
             isForeground = true
-        } else {
-            updateForegroundNotification()
         }
+        // Request audio focus BEFORE asking Dart to start. The media session
+        // remains STATE_BUFFERING until Dart reports actual just_audio playing.
+        requestAudioFocus()
+        updateMediaSession()
+        updateForegroundNotification()
         updateWakeLock()
-        updateAudioFocus()
+        Log.d(
+            "BG_AUDIO",
+            "handlePlay dispatch remotePlay videoId=$videoId positionMs=$positionMs " +
+                "audioFocus=$hasAudioFocus",
+        )
         sendMediaCommand("play")
     }
 
     private fun handlePause() {
         isPlaying = false
+        dartConfirmedPlaying = false
+        playbackError = ""
         refreshPositionFromPrefs()
         persistPlaybackState()
         updateMediaSession()
@@ -302,6 +318,8 @@ class MediaPlaybackService : Service() {
 
     private fun handleStop() {
         isPlaying = false
+        dartConfirmedPlaying = false
+        playbackError = ""
         refreshPositionFromPrefs()
         persistPlaybackState()
         updateMediaSession()
@@ -309,6 +327,54 @@ class MediaPlaybackService : Service() {
         updateWakeLock()
         updateAudioFocus()
         sendMediaCommand("stop")
+    }
+
+    /// Called from Dart after just_audio reports its actual player state.
+    /// STATE_PLAYING is only published after actual playback has started.
+    fun updateDartPlaybackState(
+        playing: Boolean,
+        reportedPositionMs: Long? = null,
+        error: String? = null,
+    ) {
+        if (serviceDestroyed) return
+        if (reportedPositionMs != null) {
+            positionMs = reportedPositionMs.coerceAtLeast(0L)
+        }
+        val errorText = error?.trim().orEmpty().take(120)
+        if (playing) {
+            dartConfirmedPlaying = true
+            isPlaying = true
+            playbackError = ""
+        } else {
+            dartConfirmedPlaying = false
+            if (errorText.isNotEmpty()) {
+                isPlaying = false
+                playbackError = errorText
+            }
+        }
+        Log.d(
+            "BG_AUDIO",
+            "Dart playback state playing=$playing confirmed=$dartConfirmedPlaying " +
+                "error=\"$errorText\" positionMs=$positionMs state=${currentPlaybackState()}",
+        )
+        persistPlaybackState()
+        updateMediaSession()
+        if (isForeground) updateForegroundNotification()
+        updateWakeLock()
+        updateAudioFocus()
+    }
+
+    fun updatePosition(newPositionMs: Long) {
+        if (serviceDestroyed) return
+        positionMs = newPositionMs.coerceAtLeast(0L)
+        if (isPlaying && dartConfirmedPlaying) updateMediaSession()
+    }
+
+    private fun currentPlaybackState(): Int = when {
+        isPlaying && dartConfirmedPlaying -> PlaybackState.STATE_PLAYING
+        isPlaying -> PlaybackState.STATE_BUFFERING
+        playbackError.isNotBlank() -> PlaybackState.STATE_ERROR
+        else -> PlaybackState.STATE_PAUSED
     }
 
     /// Native background audio mirrors its progress into SharedPreferences.
@@ -364,17 +430,18 @@ class MediaPlaybackService : Service() {
                 PlaybackState.ACTION_STOP or
                 PlaybackState.ACTION_SKIP_TO_PREVIOUS or
                 PlaybackState.ACTION_SKIP_TO_NEXT
-            val state = if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
-            session.setPlaybackState(
-                PlaybackState.Builder()
-                    .setActions(actions)
-                    .setState(
-                        state,
-                        positionMs,
-                        if (isPlaying) 1f else 0f,
-                    )
-                    .build(),
-            )
+            val state = currentPlaybackState()
+            val stateBuilder = PlaybackState.Builder()
+                .setActions(actions)
+                .setState(
+                    state,
+                    positionMs,
+                    if (state == PlaybackState.STATE_PLAYING) 1f else 0f,
+                )
+            if (playbackError.isNotBlank()) {
+                stateBuilder.setErrorMessage(playbackError)
+            }
+            session.setPlaybackState(stateBuilder.build())
         } catch (_: Exception) {
             // Session may already have been released while an update was queued.
         }

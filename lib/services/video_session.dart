@@ -22,6 +22,11 @@ class VideoSession extends ChangeNotifier {
     _pip.onPlaybackNext = next;
     _pip.onPlaybackPrevious = previous;
     _pip.onPlaybackStop = close;
+    _pip.onRemotePlay = _handleRemotePlay;
+    _pip.onRemotePause = _handleRemotePause;
+    _pip.onRemoteStop = _handleRemoteStop;
+    _pip.onRemoteNext = next;
+    _pip.onRemotePrevious = previous;
   }
   static final VideoSession instance = VideoSession._();
 
@@ -167,7 +172,10 @@ class VideoSession extends ChangeNotifier {
   Future<void> resumeFromMediaControl(Map<String, dynamic>? state) async {
     // Control-center Play while the app is in the background must resume the
     // native audio player directly, without reopening/bringing back WebView.
-    if (_isAppInBackground || _usingBackgroundAudio) {
+    // PiP keeps the WebView player alive, so never hand off to background audio
+    // while the PiP window is visible.
+    if (_usingBackgroundAudio ||
+        (_isAppInBackground && !_pip.isInPip.value)) {
       await _resumeBackgroundFromMediaControl(state);
       return;
     }
@@ -244,6 +252,133 @@ class VideoSession extends ChangeNotifier {
     );
   }
 
+  Future<void> _handleRemotePlay(Map<String, dynamic>? state) async {
+    final lastVideoId = state?['lastVideoId']?.toString().trim() ?? '';
+    debugPrint(
+      '[BG_AUDIO] REMOTE_PLAY received from native channel '
+      'lastVideoId=$lastVideoId background=$_isAppInBackground '
+      'usingBackgroundAudio=$_usingBackgroundAudio '
+      'backgroundAudioActive=${_backgroundAudio.isActive} '
+      'hasWebViewVideo=${isActive}',
+    );
+    final inPip = _pip.isInPip.value;
+    if (!_usingBackgroundAudio &&
+        !_backgroundAudio.isActive &&
+        (!_isAppInBackground || inPip) &&
+        isActive) {
+      await resumeFromMediaControl(state);
+      return;
+    }
+    await _playBackgroundFromRemote(state);
+  }
+
+  Future<void> _playBackgroundFromRemote(Map<String, dynamic>? state) async {
+    final video = _video;
+    final rawVideoId = state?['lastVideoId']?.toString().trim() ?? '';
+    final videoId = rawVideoId.isNotEmpty
+        ? rawVideoId
+        : (video?.id ?? _backgroundAudio.currentVideoId ?? '').trim();
+    if (videoId.isEmpty) {
+      debugPrint('[BG_AUDIO] REMOTE_PLAY ignored reason=noVideoId');
+      await _backgroundAudio.handleRemotePlay();
+      return;
+    }
+
+    final rawTitle = state?['lastTitle']?.toString().trim() ?? '';
+    final rawArtist = state?['lastArtist']?.toString().trim() ?? '';
+    final title = rawTitle.isNotEmpty ? rawTitle : (video?.title ?? 'dPlayer');
+    final artist = rawArtist.isNotEmpty
+        ? rawArtist
+        : (video?.channelName ?? 'Background Play');
+    final position = state != null && state.containsKey('lastPositionMs')
+        ? _statePositionMs(state)
+        : _backgroundAudio.position.inMilliseconds;
+
+    final generation = ++_handoffGeneration;
+    _usingBackgroundAudio = true;
+    debugPrint(
+      '[BG_AUDIO] REMOTE_PLAY delegate BackgroundAudioService '
+      'videoId=$videoId positionMs=$position title="$title"',
+    );
+    final started = await _backgroundAudio.handleRemotePlay(
+      videoId: videoId,
+      position: Duration(milliseconds: position),
+      title: title,
+      artist: artist,
+    );
+    if (generation != _handoffGeneration) return;
+    if (started) {
+      await _pip.setPlaying(
+        true,
+        videoId: videoId,
+        title: title,
+        artist: artist,
+        positionMs: position,
+      );
+    } else {
+      debugPrint(
+        '[BG_AUDIO] REMOTE_PLAY failed videoId=$videoId',
+      );
+      _usingBackgroundAudio = false;
+      await _pip.setPlaying(
+        false,
+        videoId: videoId,
+        title: title,
+        artist: artist,
+        positionMs: position,
+      );
+    }
+  }
+
+  Future<void> _handleRemotePause(Map<String, dynamic>? state) async {
+    debugPrint(
+      '[BG_AUDIO] REMOTE_PAUSE received from native channel '
+      'background=$_isAppInBackground usingBackgroundAudio=$_usingBackgroundAudio '
+      'backgroundAudioActive=${_backgroundAudio.isActive}',
+    );
+    if (_usingBackgroundAudio || _backgroundAudio.isActive) {
+      await _backgroundAudio.handleRemotePause();
+      final video = _video;
+      final rawVideoId = state?['lastVideoId']?.toString().trim() ?? '';
+      final videoId = rawVideoId.isNotEmpty
+          ? rawVideoId
+          : (video?.id ?? _backgroundAudio.currentVideoId ?? '').trim();
+      final rawTitle = state?['lastTitle']?.toString().trim() ?? '';
+      final rawArtist = state?['lastArtist']?.toString().trim() ?? '';
+      await _pip.setPlaying(
+        false,
+        videoId: videoId.isEmpty ? null : videoId,
+        title: rawTitle.isNotEmpty ? rawTitle : video?.title,
+        artist: rawArtist.isNotEmpty ? rawArtist : video?.channelName,
+        positionMs: _backgroundAudio.position.inMilliseconds,
+      );
+      return;
+    }
+    pause();
+  }
+
+  Future<void> _handleRemoteStop(Map<String, dynamic>? state) async {
+    debugPrint(
+      '[BG_AUDIO] REMOTE_STOP received from native channel '
+      'background=$_isAppInBackground usingBackgroundAudio=$_usingBackgroundAudio '
+      'backgroundAudioActive=${_backgroundAudio.isActive}',
+    );
+    if (_usingBackgroundAudio || _backgroundAudio.isActive) {
+      _usingBackgroundAudio = false;
+      await _backgroundAudio.handleRemoteStop();
+    }
+    close();
+  }
+
+  void _restoreWebViewAudio(YoutubePlayerController? controller) {
+    if (controller == null) return;
+    try {
+      controller.unMute();
+    } catch (_) {
+      // WebView may already be closing.
+    }
+  }
+
   /// Hands playback from the WebView to native audio when the app goes to the
   /// background / screen turns off (but not while entering PiP).
   Future<void> _enterBackgroundAudio() async {
@@ -313,10 +448,15 @@ class VideoSession extends ChangeNotifier {
         return;
       }
 
-      // Pause WebView so audio is not played twice (WebView audio is often
-      // blocked or paused by Android in the background anyway).
+      // Pause and mute the WebView so it releases audio focus and can never
+      // double-play or mute the native just_audio stream in the background.
       try {
         controller.pauseVideo();
+        controller.mute();
+        debugPrint(
+          '[BG_AUDIO] WEBVIEW_PAUSED_MUTED videoId=${video.id} '
+          'isMuted=${controller.value.isMuted}',
+        );
       } catch (_) {
         // WebView may already be paused/closing.
       }
@@ -346,6 +486,7 @@ class VideoSession extends ChangeNotifier {
           'reason=backgroundAudioPlayReturnedFalse',
         );
         _usingBackgroundAudio = false;
+        _restoreWebViewAudio(controller);
         await _pip.setPlaying(
           false,
           videoId: video.id,
@@ -358,6 +499,7 @@ class VideoSession extends ChangeNotifier {
       debugPrint('[BG_AUDIO] BG_ERROR: handoff failed: $error');
       if (generation == _handoffGeneration) {
         _usingBackgroundAudio = false;
+        _restoreWebViewAudio(controller);
       }
     }
   }
@@ -379,6 +521,7 @@ class VideoSession extends ChangeNotifier {
     if (video == null || controller == null) return;
 
     final positionMs = position.inMilliseconds.clamp(0, 1 << 62).toInt();
+    _restoreWebViewAudio(controller);
     try {
       await _pip.savePlaybackState(
         videoId: video.id,

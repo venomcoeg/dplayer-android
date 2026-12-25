@@ -114,12 +114,30 @@ class MainActivity : FlutterActivity() {
                                 ),
                             )
                             when (command) {
-                                "play" -> isPlaying = true
-                                "pause", "stop" -> isPlaying = false
+                                "play" -> {
+                                    isPlaying = true
+                                    backgroundAudioStatus = "BG: Playing"
+                                }
+                                "pause", "stop" -> {
+                                    isPlaying = false
+                                    backgroundAudioStatus = ""
+                                }
                             }
                             syncBackgroundPlaybackState()
                             updatePipParams()
-                            channel?.invokeMethod("mediaPlaybackAction", state)
+                            val method = when (command) {
+                                "play" -> "remotePlay"
+                                "pause" -> "remotePause"
+                                "stop" -> "remoteStop"
+                                "next" -> "remoteNext"
+                                "previous" -> "remotePrevious"
+                                else -> "mediaPlaybackAction"
+                            }
+                            Log.d(
+                                "BG_AUDIO",
+                                "dispatch media command=$command -> Flutter.$method",
+                            )
+                            channel?.invokeMethod(method, state)
                             // In the background the native background-audio
                             // service handles Play; never wake the WebView
                             // there (it would double-play or be blocked).
@@ -254,6 +272,34 @@ class MainActivity : FlutterActivity() {
                             .apply()
                     } catch (_: Exception) {
                         // Position persistence failure must not crash playback.
+                    }
+                    try {
+                        MediaPlaybackService.activeInstance?.updatePosition(positionMs)
+                    } catch (_: Exception) {
+                        // Service may already be stopping.
+                    }
+                    result.success(true)
+                }
+                "reportBackgroundPlaybackState" -> {
+                    val args = call.arguments as? Map<*, *>
+                    val playing = args?.get("playing") as? Boolean ?: false
+                    val positionMs = (args?.get("positionMs") as? Number)?.toLong()
+                    val error = args?.get("error")?.toString()
+                    val processingState = args?.get("processingState")?.toString()
+                    val active = MediaPlaybackService.activeInstance
+                    if (active != null) {
+                        active.updateDartPlaybackState(playing, positionMs, error)
+                        Log.d(
+                            "BG_AUDIO",
+                            "Dart playback state -> service playing=$playing " +
+                                "processingState=${processingState.orEmpty()} error=${error.orEmpty()}",
+                        )
+                    } else {
+                        Log.d(
+                            "BG_AUDIO",
+                            "Dart playback state ignored (service inactive) " +
+                                "playing=$playing processingState=${processingState.orEmpty()}",
+                        )
                     }
                     result.success(true)
                 }
@@ -849,8 +895,12 @@ class MainActivity : FlutterActivity() {
         syncBackgroundPlaybackState()
         super.onPause()
         // WebView dapat menjeda media saat Activity masuk background, bahkan
-        // tanpa PiP. Pertahankan audio/video jika playback memang sedang jalan.
-        if (isPlaying || isInPipMode || isEnteringPip) {
+        // tanpa PiP. Pertahankan audio/video untuk PiP atau bila layanan audio
+        // native tidak aktif; saat native background audio aktif biarkan
+        // WebView benar-benar pause agar tidak merebut audio focus.
+        if (isInPipMode || isEnteringPip ||
+            (isPlaying && !backgroundPlaybackServiceStarted)
+        ) {
             try {
                 resumeWebViewPlayback()
             } catch (e: Exception) {

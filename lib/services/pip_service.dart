@@ -28,6 +28,15 @@ class PipService {
   VoidCallback? onPlaybackPrevious;
   VoidCallback? onPlaybackStop;
 
+  /// Explicit remote commands from the Android media notification / Control
+  /// Center. These are mapped to `remotePlay`, `remotePause`, `remoteStop`,
+  /// etc. by MainActivity so background audio can handle them directly.
+  Future<void> Function(Map<String, dynamic>? state)? onRemotePlay;
+  Future<void> Function(Map<String, dynamic>? state)? onRemotePause;
+  Future<void> Function(Map<String, dynamic>? state)? onRemoteStop;
+  VoidCallback? onRemoteNext;
+  VoidCallback? onRemotePrevious;
+
   bool _isPlaying = false;
   bool _isEnteringPip = false;
   Timer? _pipEnterFallback;
@@ -49,16 +58,64 @@ class PipService {
         case 'pipTogglePlayback':
           onPlaybackToggle?.call();
           break;
+        case 'remotePlay':
+          final playState = _parsePlaybackState(call.arguments);
+          if (onRemotePlay != null) {
+            await onRemotePlay!(playState);
+          } else {
+            await onPlaybackPlay?.call(playState);
+          }
+          break;
+        case 'remotePause':
+          final pauseState = _parsePlaybackState(call.arguments);
+          if (onRemotePause != null) {
+            await onRemotePause!(pauseState);
+          } else {
+            onPlaybackPause?.call();
+          }
+          break;
+        case 'remoteStop':
+          final stopState = _parsePlaybackState(call.arguments);
+          if (onRemoteStop != null) {
+            await onRemoteStop!(stopState);
+          } else {
+            onPlaybackStop?.call();
+          }
+          break;
+        case 'remoteNext':
+          if (onRemoteNext != null) {
+            onRemoteNext!();
+          } else {
+            onPlaybackNext?.call();
+          }
+          break;
+        case 'remotePrevious':
+          if (onRemotePrevious != null) {
+            onRemotePrevious!();
+          } else {
+            onPlaybackPrevious?.call();
+          }
+          break;
         case 'mediaPlaybackAction':
-          final raw = call.arguments;
-          final state = raw is Map ? Map<String, dynamic>.from(raw) : null;
-          final command = state?['command'] as String? ?? (raw is String ? raw : null);
-          switch (command) {
+          final legacyRaw = call.arguments;
+          final legacyState = _parsePlaybackState(legacyRaw);
+          final legacyCommand =
+              legacyState?['command'] as String? ??
+              (legacyRaw is String ? legacyRaw : null);
+          switch (legacyCommand) {
             case 'play':
-              await onPlaybackPlay?.call(state);
+              if (onRemotePlay != null) {
+                await onRemotePlay!(legacyState);
+              } else {
+                await onPlaybackPlay?.call(legacyState);
+              }
               break;
             case 'pause':
-              onPlaybackPause?.call();
+              if (onRemotePause != null) {
+                await onRemotePause!(legacyState);
+              } else {
+                onPlaybackPause?.call();
+              }
               break;
             case 'next':
               onPlaybackNext?.call();
@@ -67,7 +124,11 @@ class PipService {
               onPlaybackPrevious?.call();
               break;
             case 'stop':
-              onPlaybackStop?.call();
+              if (onRemoteStop != null) {
+                await onRemoteStop!(legacyState);
+              } else {
+                onPlaybackStop?.call();
+              }
               break;
           }
           break;
@@ -75,6 +136,11 @@ class PipService {
     } catch (_) {
       // Player controller may be closing while a system media action arrives.
     }
+  }
+
+  Map<String, dynamic>? _parsePlaybackState(dynamic raw) {
+    if (raw is Map) return Map<String, dynamic>.from(raw);
+    return null;
   }
 
   /// Asks Android to enter PiP. Returns false when unsupported.
@@ -267,6 +333,28 @@ class PipService {
     } on MissingPluginException {
       // Not running on Android.
       return false;
+    }
+  }
+
+  /// Reports the actual Dart/just_audio playback state to the native media
+  /// service so PlaybackState only becomes STATE_PLAYING when audio really runs.
+  Future<void> reportBackgroundPlaybackState({
+    required bool playing,
+    String? processingState,
+    int? positionMs,
+    String? error,
+  }) async {
+    try {
+      await _channel.invokeMethod('reportBackgroundPlaybackState', {
+        'playing': playing,
+        if (processingState != null) 'processingState': processingState,
+        if (positionMs != null) 'positionMs': positionMs,
+        if (error != null) 'error': error,
+      });
+    } on PlatformException {
+      // Native media service may not be running anymore.
+    } on MissingPluginException {
+      // Not running on Android.
     }
   }
 
