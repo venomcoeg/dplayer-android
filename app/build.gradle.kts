@@ -54,7 +54,8 @@ configure<ApplicationExtension> {
 
             if (keystoreFile.isPresent && keystorePassword.isPresent &&
                 keyAlias.isPresent && keyPassword.isPresent) {
-                storeFile = file(keystoreFile.get())
+                // KEYSTORE_FILE is relative to the repo root (e.g. app/upload-keystore.jks)
+                storeFile = rootProject.file(keystoreFile.get())
                 storePassword = keystorePassword.get()
                 this.keyAlias = keyAlias.get()
                 this.keyPassword = keyPassword.get()
