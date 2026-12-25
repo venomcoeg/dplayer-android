@@ -20,14 +20,17 @@ class PipService {
   /// Native PiP action toggles playback; system media actions are routed
   /// individually so Play and Pause keep their intended semantics.
   VoidCallback? onPlaybackToggle;
-  VoidCallback? onPlaybackPlay;
+  Future<void> Function(Map<String, dynamic>? state)? onPlaybackPlay;
   VoidCallback? onPlaybackPause;
   VoidCallback? onPlaybackNext;
   VoidCallback? onPlaybackPrevious;
   VoidCallback? onPlaybackStop;
 
   bool _isPlaying = false;
+  String? _videoId;
   String? _videoTitle;
+  String? _artist;
+  int _positionMs = 0;
 
   Future<void> _handleCall(MethodCall call) async {
     try {
@@ -39,9 +42,12 @@ class PipService {
           onPlaybackToggle?.call();
           break;
         case 'mediaPlaybackAction':
-          switch (call.arguments as String?) {
+          final raw = call.arguments;
+          final state = raw is Map ? Map<String, dynamic>.from(raw) : null;
+          final command = state?['command'] as String? ?? (raw is String ? raw : null);
+          switch (command) {
             case 'play':
-              onPlaybackPlay?.call();
+              await onPlaybackPlay?.call(state);
               break;
             case 'pause':
               onPlaybackPause?.call();
@@ -86,16 +92,52 @@ class PipService {
     }
   }
 
-  /// Keeps the native PiP action and Android media session in sync.
-  Future<void> setPlaying(bool playing, {String? title}) async {
-    if (_isPlaying == playing && (title == null || _videoTitle == title)) return;
-    _isPlaying = playing;
+  Map<String, Object?> _playbackState({String? command}) => {
+    'playing': _isPlaying,
+    'videoId': _videoId,
+    'title': _videoTitle,
+    'artist': _artist,
+    'positionMs': _positionMs,
+    if (command != null) 'command': command,
+  };
+
+  void _cachePlaybackState({
+    String? videoId,
+    String? title,
+    String? artist,
+    int? positionMs,
+    bool? playing,
+  }) {
+    if (videoId != null) _videoId = videoId;
     if (title != null) _videoTitle = title;
+    if (artist != null) _artist = artist;
+    if (positionMs != null) _positionMs = positionMs < 0 ? 0 : positionMs;
+    if (playing != null) _isPlaying = playing;
+  }
+
+  /// Keeps the native PiP action, media session and saved state in sync.
+  Future<void> setPlaying(
+    bool playing, {
+    String? videoId,
+    String? title,
+    String? artist,
+    int? positionMs,
+  }) async {
+    final changed = _isPlaying != playing ||
+        (videoId != null && videoId != _videoId) ||
+        (title != null && title != _videoTitle) ||
+        (artist != null && artist != _artist) ||
+        (positionMs != null && positionMs != _positionMs);
+    _cachePlaybackState(
+      videoId: videoId,
+      title: title,
+      artist: artist,
+      positionMs: positionMs,
+      playing: playing,
+    );
+    if (!changed) return;
     try {
-      await _channel.invokeMethod('updatePipPlayback', {
-        'playing': playing,
-        'title': _videoTitle,
-      });
+      await _channel.invokeMethod('updatePipPlayback', _playbackState());
     } on PlatformException {
       // PiP/media session not available on this device/platform.
     } on MissingPluginException {
@@ -104,16 +146,46 @@ class PipService {
   }
 
   /// Forces a playback/title sync to native, e.g. when opening a video.
-  Future<void> syncPlaying(bool playing, {String? title}) async {
-    _isPlaying = playing;
-    if (title != null) _videoTitle = title;
+  Future<void> syncPlaying(
+    bool playing, {
+    String? videoId,
+    String? title,
+    String? artist,
+    int? positionMs,
+  }) async {
+    _cachePlaybackState(
+      videoId: videoId,
+      title: title,
+      artist: artist,
+      positionMs: positionMs,
+      playing: playing,
+    );
     try {
-      await _channel.invokeMethod('updatePipPlayback', {
-        'playing': playing,
-        'title': _videoTitle,
-      });
+      await _channel.invokeMethod('updatePipPlayback', _playbackState());
     } on PlatformException {
       // PiP/media session not available on this device/platform.
+    } on MissingPluginException {
+      // Not running on Android.
+    }
+  }
+
+  /// Periodically persists position so a later Play action can resume it.
+  Future<void> savePlaybackState({
+    required String videoId,
+    required String title,
+    required String artist,
+    required int positionMs,
+  }) async {
+    _cachePlaybackState(
+      videoId: videoId,
+      title: title,
+      artist: artist,
+      positionMs: positionMs,
+    );
+    try {
+      await _channel.invokeMethod('savePlaybackState', _playbackState());
+    } on PlatformException {
+      // Persistence can be retried on the next position tick.
     } on MissingPluginException {
       // Not running on Android.
     }

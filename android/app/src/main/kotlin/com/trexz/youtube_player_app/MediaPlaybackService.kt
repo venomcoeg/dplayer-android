@@ -24,26 +24,46 @@ class MediaPlaybackService : Service() {
         private const val CHANNEL_NAME = "Pemutaran media"
         private const val NOTIFICATION_ID = 1101
         private const val REQUEST_PLAY_PAUSE = 1102
-        private const val REQUEST_STOP = 1103
+        private const val REQUEST_PREVIOUS = 1103
+        private const val REQUEST_NEXT = 1104
+        private const val REQUEST_STOP = 1105
 
         const val ACTION_UPDATE_STATE = "com.trexz.youtube_player_app.MEDIA_UPDATE_STATE"
+        const val ACTION_PLAY = "com.trexz.youtube_player_app.MEDIA_PLAY"
+        const val ACTION_PAUSE = "com.trexz.youtube_player_app.MEDIA_PAUSE"
+        const val ACTION_NEXT = "com.trexz.youtube_player_app.MEDIA_NEXT"
+        const val ACTION_PREVIOUS = "com.trexz.youtube_player_app.MEDIA_PREVIOUS"
         const val ACTION_TOGGLE_PLAYBACK = "com.trexz.youtube_player_app.MEDIA_TOGGLE_PLAYBACK"
         const val ACTION_STOP_PLAYBACK = "com.trexz.youtube_player_app.MEDIA_STOP_PLAYBACK"
 
         const val EXTRA_PLAYING = "playing"
         const val EXTRA_TITLE = "title"
+        const val EXTRA_ARTIST = "artist"
+        const val EXTRA_VIDEO_ID = "videoId"
+        const val EXTRA_POSITION_MS = "positionMs"
+
+        const val PREFS_NAME = "dplayer_media_playback"
+        const val KEY_LAST_VIDEO_ID = "lastVideoId"
+        const val KEY_LAST_TITLE = "lastTitle"
+        const val KEY_LAST_ARTIST = "lastArtist"
+        const val KEY_LAST_POSITION_MS = "lastPositionMs"
+        const val KEY_IS_PLAYING = "isPlaying"
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
     private var mediaSession: MediaSession? = null
     private var isPlaying = false
+    private var videoId = ""
     private var title = "dPlayer"
+    private var artist = "Background Play"
+    private var positionMs = 0L
     private var isForeground = false
     private var serviceDestroyed = false
 
     override fun onCreate() {
         super.onCreate()
+        loadLastPlaybackState()
         try {
             createNotificationChannel()
         } catch (_: Exception) {
@@ -68,13 +88,12 @@ class MediaPlaybackService : Service() {
                     MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS,
             )
             setCallback(object : MediaSession.Callback() {
-                override fun onPlay() = sendMediaCommand("play")
-                override fun onPause() = sendMediaCommand("pause")
-                override fun onStop() = sendMediaCommand("stop")
+                override fun onPlay() = handlePlay()
+                override fun onPause() = handlePause()
+                override fun onStop() = handleStop()
                 override fun onSkipToNext() = sendMediaCommand("next")
                 override fun onSkipToPrevious() = sendMediaCommand("previous")
             }, mainHandler)
-            setSessionActivity(createOpenAppPendingIntent())
             isActive = true
         }
         updateMediaSession()
@@ -82,17 +101,28 @@ class MediaPlaybackService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_PLAY -> {
+                handlePlay()
+                return START_NOT_STICKY
+            }
+            ACTION_PAUSE -> {
+                handlePause()
+                return START_NOT_STICKY
+            }
+            ACTION_NEXT -> {
+                sendMediaCommand("next")
+                return START_NOT_STICKY
+            }
+            ACTION_PREVIOUS -> {
+                sendMediaCommand("previous")
+                return START_NOT_STICKY
+            }
             ACTION_TOGGLE_PLAYBACK -> {
-                try {
-                    if (isPlaying) mediaSession?.controller?.transportControls?.pause()
-                    else mediaSession?.controller?.transportControls?.play()
-                } catch (_: Exception) {
-                    // Session bisa sedang dihentikan ketika PendingIntent diproses.
-                }
+                if (isPlaying) handlePause() else handlePlay()
                 return START_NOT_STICKY
             }
             ACTION_STOP_PLAYBACK -> {
-                sendMediaCommand("stop")
+                handleStop()
                 stopSelf(startId)
                 return START_NOT_STICKY
             }
@@ -125,12 +155,84 @@ class MediaPlaybackService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun loadLastPlaybackState() {
+        try {
+            val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            videoId = prefs.getString(KEY_LAST_VIDEO_ID, videoId).orEmpty()
+            title = prefs.getString(KEY_LAST_TITLE, title).orEmpty().ifBlank { "dPlayer" }
+            artist = prefs.getString(KEY_LAST_ARTIST, artist).orEmpty().ifBlank { "Background Play" }
+            positionMs = prefs.getLong(KEY_LAST_POSITION_MS, positionMs).coerceAtLeast(0L)
+            isPlaying = prefs.getBoolean(KEY_IS_PLAYING, isPlaying)
+        } catch (_: Exception) {
+            // Playback can continue with in-memory defaults if storage is unavailable.
+        }
+    }
+
     private fun updateFromIntent(intent: Intent?) {
         if (intent?.hasExtra(EXTRA_PLAYING) == true) {
             isPlaying = intent.getBooleanExtra(EXTRA_PLAYING, false)
         }
-        val incomingTitle = intent?.getStringExtra(EXTRA_TITLE)?.trim()
-        if (!incomingTitle.isNullOrEmpty()) title = incomingTitle
+        intent?.getStringExtra(EXTRA_VIDEO_ID)?.takeIf { it.isNotBlank() }?.let { videoId = it }
+        intent?.getStringExtra(EXTRA_TITLE)?.trim()?.takeIf { it.isNotBlank() }?.let { title = it }
+        intent?.getStringExtra(EXTRA_ARTIST)?.trim()?.takeIf { it.isNotBlank() }?.let { artist = it }
+        if (intent?.hasExtra(EXTRA_POSITION_MS) == true) {
+            positionMs = intent.getLongExtra(EXTRA_POSITION_MS, positionMs).coerceAtLeast(0L)
+        }
+        persistPlaybackState()
+    }
+
+    private fun persistPlaybackState() {
+        try {
+            getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_LAST_VIDEO_ID, videoId)
+                .putString(KEY_LAST_TITLE, title)
+                .putString(KEY_LAST_ARTIST, artist)
+                .putLong(KEY_LAST_POSITION_MS, positionMs)
+                .putBoolean(KEY_IS_PLAYING, isPlaying)
+                .apply()
+        } catch (_: Exception) {
+            // Persistence failure must not stop playback.
+        }
+    }
+
+    private fun handlePlay() {
+        loadLastPlaybackState()
+        isPlaying = true
+        persistPlaybackState()
+        updateMediaSession()
+        if (!isForeground) {
+            if (!startAsForeground()) {
+                isPlaying = false
+                persistPlaybackState()
+                releaseWakeLock()
+                stopSelf()
+                return
+            }
+            isForeground = true
+        } else {
+            updateForegroundNotification()
+        }
+        updateWakeLock()
+        sendMediaCommand("play")
+    }
+
+    private fun handlePause() {
+        isPlaying = false
+        persistPlaybackState()
+        updateMediaSession()
+        if (isForeground) updateForegroundNotification()
+        updateWakeLock()
+        sendMediaCommand("pause")
+    }
+
+    private fun handleStop() {
+        isPlaying = false
+        persistPlaybackState()
+        updateMediaSession()
+        if (isForeground) updateForegroundNotification()
+        updateWakeLock()
+        sendMediaCommand("stop")
     }
 
     private fun updateMediaSession() {
@@ -141,8 +243,8 @@ class MediaPlaybackService : Service() {
                 MediaMetadata.Builder()
                     .putString(MediaMetadata.METADATA_KEY_TITLE, title)
                     .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, title)
-                    .putString(MediaMetadata.METADATA_KEY_ARTIST, "Background Play")
-                    .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, "Background Play")
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+                    .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, artist)
                     .build(),
             )
 
@@ -158,7 +260,7 @@ class MediaPlaybackService : Service() {
                     .setActions(actions)
                     .setState(
                         state,
-                        PlaybackState.PLAYBACK_POSITION_UNKNOWN,
+                        positionMs,
                         if (isPlaying) 1f else 0f,
                     )
                     .build(),
@@ -172,10 +274,15 @@ class MediaPlaybackService : Service() {
         val dispatch = Runnable {
             if (serviceDestroyed) return@Runnable
             try {
+                val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 applicationContext.sendBroadcast(
                     Intent(MainActivity.ACTION_MEDIA_SESSION_COMMAND)
                         .setPackage(packageName)
-                        .putExtra(MainActivity.EXTRA_MEDIA_COMMAND, command),
+                        .putExtra(MainActivity.EXTRA_MEDIA_COMMAND, command)
+                        .putExtra(KEY_LAST_VIDEO_ID, prefs.getString(KEY_LAST_VIDEO_ID, videoId))
+                        .putExtra(KEY_LAST_TITLE, prefs.getString(KEY_LAST_TITLE, title))
+                        .putExtra(KEY_LAST_ARTIST, prefs.getString(KEY_LAST_ARTIST, artist))
+                        .putExtra(KEY_LAST_POSITION_MS, prefs.getLong(KEY_LAST_POSITION_MS, positionMs)),
                 )
             } catch (_: Exception) {
                 // Activity/receiver mungkin sudah tidak aktif saat callback datang.
@@ -238,14 +345,13 @@ class MediaPlaybackService : Service() {
 
     private fun buildNotification(): Notification {
         val openAppPendingIntent = createOpenAppPendingIntent()
-        val togglePendingIntent = servicePendingIntent(
-            ACTION_TOGGLE_PLAYBACK,
+        val playPausePendingIntent = servicePendingIntent(
+            if (isPlaying) ACTION_PAUSE else ACTION_PLAY,
             REQUEST_PLAY_PAUSE,
         )
-        val stopPendingIntent = servicePendingIntent(
-            ACTION_STOP_PLAYBACK,
-            REQUEST_STOP,
-        )
+        val previousPendingIntent = servicePendingIntent(ACTION_PREVIOUS, REQUEST_PREVIOUS)
+        val nextPendingIntent = servicePendingIntent(ACTION_NEXT, REQUEST_NEXT)
+        val stopPendingIntent = servicePendingIntent(ACTION_STOP_PLAYBACK, REQUEST_STOP)
         val playPauseIcon = if (isPlaying) {
             android.R.drawable.ic_media_pause
         } else {
@@ -262,7 +368,7 @@ class MediaPlaybackService : Service() {
         builder
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(title)
-            .setContentText("Background Play")
+            .setContentText(artist)
             .setCategory(Notification.CATEGORY_TRANSPORT)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
@@ -272,7 +378,21 @@ class MediaPlaybackService : Service() {
                 Notification.Action.Builder(
                     Icon.createWithResource(this, playPauseIcon),
                     playPauseLabel,
-                    togglePendingIntent,
+                    playPausePendingIntent,
+                ).build(),
+            )
+            .addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(this, android.R.drawable.ic_media_previous),
+                    "Previous",
+                    previousPendingIntent,
+                ).build(),
+            )
+            .addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(this, android.R.drawable.ic_media_next),
+                    "Next",
+                    nextPendingIntent,
                 ).build(),
             )
             .addAction(
@@ -287,7 +407,7 @@ class MediaPlaybackService : Service() {
             builder.setStyle(
                 Notification.MediaStyle()
                     .setMediaSession(sessionToken)
-                    .setShowActionsInCompactView(0),
+                    .setShowActionsInCompactView(0, 1, 2),
             )
         }
         return builder.build()

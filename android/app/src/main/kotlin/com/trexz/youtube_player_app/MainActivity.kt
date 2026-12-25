@@ -44,6 +44,7 @@ class MainActivity : FlutterActivity() {
     private var isEnteringPip = false
     private var isPlaying = false
     private var videoTitle = "dPlayer"
+    private var mediaPlayFallbackGeneration = 0
     private var isActivityInForeground = false
     private var backgroundPlaybackServiceStarted = false
     private var backgroundVisibilityOverride = false
@@ -65,14 +66,51 @@ class MainActivity : FlutterActivity() {
             val receivedIntent = intent ?: return
             mainHandler.post {
                 if (isFinishing || isDestroyed) return@post
-                val channel = pipChannel ?: return@post
+                val channel = pipChannel
                 try {
                     when (receivedIntent.action) {
-                        ACTION_PIP_TOGGLE -> channel.invokeMethod("pipTogglePlayback", null)
+                        ACTION_PIP_TOGGLE -> channel?.invokeMethod("pipTogglePlayback", null)
                         ACTION_MEDIA_SESSION_COMMAND -> {
                             val command = receivedIntent.getStringExtra(EXTRA_MEDIA_COMMAND)
                                 ?: return@post
-                            channel.invokeMethod("mediaPlaybackAction", command)
+                            val prefs = getSharedPreferences(
+                                MediaPlaybackService.PREFS_NAME,
+                                Context.MODE_PRIVATE,
+                            )
+                            val state = mapOf<String, Any?>(
+                                "command" to command,
+                                "lastVideoId" to receivedIntent.getStringExtra(
+                                    MediaPlaybackService.KEY_LAST_VIDEO_ID,
+                                ).orEmpty().ifBlank {
+                                    prefs.getString(MediaPlaybackService.KEY_LAST_VIDEO_ID, "").orEmpty()
+                                },
+                                "lastTitle" to receivedIntent.getStringExtra(
+                                    MediaPlaybackService.KEY_LAST_TITLE,
+                                ).orEmpty().ifBlank {
+                                    prefs.getString(MediaPlaybackService.KEY_LAST_TITLE, "dPlayer").orEmpty()
+                                },
+                                "lastArtist" to receivedIntent.getStringExtra(
+                                    MediaPlaybackService.KEY_LAST_ARTIST,
+                                ).orEmpty().ifBlank {
+                                    prefs.getString(
+                                        MediaPlaybackService.KEY_LAST_ARTIST,
+                                        "Background Play",
+                                    ).orEmpty()
+                                },
+                                "lastPositionMs" to receivedIntent.getLongExtra(
+                                    MediaPlaybackService.KEY_LAST_POSITION_MS,
+                                    prefs.getLong(MediaPlaybackService.KEY_LAST_POSITION_MS, 0L),
+                                ),
+                            )
+                            when (command) {
+                                "play" -> isPlaying = true
+                                "pause", "stop" -> isPlaying = false
+                            }
+                            syncBackgroundPlaybackState()
+                            updatePipParams()
+                            channel?.invokeMethod("mediaPlaybackAction", state)
+                            if (command == "play") resumeWebViewVideoFallback()
+                            else cancelWebViewVideoFallback()
                         }
                     }
                 } catch (_: Exception) {
@@ -106,6 +144,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        cancelWebViewVideoFallback()
         isActivityInForeground = false
         isPlaying = false
         isPipAllowed = false
@@ -157,11 +196,16 @@ class MainActivity : FlutterActivity() {
                 // action icon stay in sync with actual playback.
                 "updatePipPlayback" -> {
                     isPlaying = call.argument<Boolean>("playing") ?: false
-                    call.argument<String>("title")
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { videoTitle = it }
+                    persistPlaybackState(call.arguments as? Map<*, *>)
                     syncBackgroundPlaybackState()
                     updatePipParams()
+                    result.success(true)
+                }
+                "savePlaybackState" -> {
+                    persistPlaybackState(call.arguments as? Map<*, *>)
+                    if (backgroundPlaybackServiceStarted && isPlaying) {
+                        updateBackgroundPlaybackService()
+                    }
                     result.success(true)
                 }
                 else -> result.notImplemented()
@@ -205,6 +249,34 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun persistPlaybackState(arguments: Map<*, *>?) {
+        if (arguments == null) return
+        val prefs = getSharedPreferences(MediaPlaybackService.PREFS_NAME, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+        (arguments["videoId"] as? String)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { editor.putString(MediaPlaybackService.KEY_LAST_VIDEO_ID, it) }
+        (arguments["title"] as? String)?.takeIf { it.isNotBlank() }?.let {
+            videoTitle = it
+            editor.putString(MediaPlaybackService.KEY_LAST_TITLE, it)
+        }
+        (arguments["artist"] as? String)?.takeIf { it.isNotBlank() }?.let {
+            editor.putString(MediaPlaybackService.KEY_LAST_ARTIST, it)
+        }
+        (arguments["positionMs"] as? Number)?.toLong()?.coerceAtLeast(0L)?.let {
+            editor.putLong(MediaPlaybackService.KEY_LAST_POSITION_MS, it)
+        }
+        (arguments["playing"] as? Boolean)?.let {
+            isPlaying = it
+            editor.putBoolean(MediaPlaybackService.KEY_IS_PLAYING, it)
+        }
+        try {
+            editor.apply()
+        } catch (_: Exception) {
+            // Playback state remains available in memory if persistence fails.
+        }
+    }
+
     private fun requestMediaNotificationPermission() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
@@ -217,6 +289,53 @@ class MainActivity : FlutterActivity() {
             arrayOf(Manifest.permission.POST_NOTIFICATIONS),
             NOTIFICATION_PERMISSION_REQUEST_CODE,
         )
+    }
+
+    private fun resumeWebViewVideoFallback() {
+        val generation = ++mediaPlayFallbackGeneration
+        attemptWebViewVideoFallback(generation, 0)
+    }
+
+    private fun cancelWebViewVideoFallback() {
+        mediaPlayFallbackGeneration++
+    }
+
+    private fun attemptWebViewVideoFallback(generation: Int, attempt: Int) {
+        if (generation != mediaPlayFallbackGeneration || isFinishing || isDestroyed) return
+        val webView = window?.decorView?.let { findWebView(it) }
+        if (webView == null) {
+            if (attempt < 5) {
+                mainHandler.postDelayed({ attemptWebViewVideoFallback(generation, attempt + 1) }, 500L)
+            }
+            return
+        }
+        try {
+            webView.onResume()
+            webView.resumeTimers()
+            webView.evaluateJavascript(
+                """(function(){try{var v=document.querySelector('video');if(!v)return false;var p=v.play();if(p&&p.catch)p.catch(function(){});return true;}catch(e){return false;}})()""",
+            ) { result ->
+                if (result != "true" && attempt < 5 &&
+                    generation == mediaPlayFallbackGeneration && !isFinishing && !isDestroyed
+                ) {
+                    mainHandler.postDelayed({ attemptWebViewVideoFallback(generation, attempt + 1) }, 500L)
+                }
+            }
+        } catch (_: Exception) {
+            if (attempt < 5 && generation == mediaPlayFallbackGeneration) {
+                mainHandler.postDelayed({ attemptWebViewVideoFallback(generation, attempt + 1) }, 500L)
+            }
+        }
+    }
+
+    private fun findWebView(view: View): WebView? {
+        if (view is WebView) return view
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                findWebView(view.getChildAt(index))?.let { return it }
+            }
+        }
+        return null
     }
 
     private fun syncBackgroundPlaybackState() {
@@ -239,11 +358,28 @@ class MainActivity : FlutterActivity() {
         setBackgroundVisibilityOverride(shouldRunInBackground && isPlaying)
     }
 
-    private fun backgroundPlaybackIntent(action: String): Intent =
-        Intent(this, MediaPlaybackService::class.java)
+    private fun backgroundPlaybackIntent(action: String): Intent {
+        val prefs = getSharedPreferences(MediaPlaybackService.PREFS_NAME, Context.MODE_PRIVATE)
+        return Intent(this, MediaPlaybackService::class.java)
             .setAction(action)
             .putExtra(MediaPlaybackService.EXTRA_PLAYING, isPlaying)
-            .putExtra(MediaPlaybackService.EXTRA_TITLE, videoTitle)
+            .putExtra(MediaPlaybackService.EXTRA_VIDEO_ID, prefs.getString(
+                MediaPlaybackService.KEY_LAST_VIDEO_ID,
+                "",
+            ))
+            .putExtra(MediaPlaybackService.EXTRA_TITLE, prefs.getString(
+                MediaPlaybackService.KEY_LAST_TITLE,
+                videoTitle,
+            ))
+            .putExtra(MediaPlaybackService.EXTRA_ARTIST, prefs.getString(
+                MediaPlaybackService.KEY_LAST_ARTIST,
+                "Background Play",
+            ))
+            .putExtra(MediaPlaybackService.EXTRA_POSITION_MS, prefs.getLong(
+                MediaPlaybackService.KEY_LAST_POSITION_MS,
+                0L,
+            ))
+    }
 
     private fun startBackgroundPlaybackService() {
         val serviceIntent = backgroundPlaybackIntent(MediaPlaybackService.ACTION_UPDATE_STATE)

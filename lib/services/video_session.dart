@@ -16,7 +16,7 @@ class VideoSession extends ChangeNotifier {
   VideoSession._() {
     // Native PiP and system media actions are routed through PipService.
     _pip.onPlaybackToggle = togglePlayback;
-    _pip.onPlaybackPlay = play;
+    _pip.onPlaybackPlay = resumeFromMediaControl;
     _pip.onPlaybackPause = pause;
     _pip.onPlaybackNext = next;
     _pip.onPlaybackPrevious = previous;
@@ -31,6 +31,8 @@ class VideoSession extends ChangeNotifier {
   YoutubePlayerController? _controller;
   StreamSubscription<YoutubePlayerValue>? _readySubscription;
   StreamSubscription<YoutubePlayerValue>? _playbackSubscription;
+  Timer? _positionTimer;
+  int _pendingInitialPositionMs = 0;
   List<VideoModel> _queue = const [];
   int _index = 0;
   bool _expanded = false;
@@ -48,7 +50,11 @@ class VideoSession extends ChangeNotifier {
   bool get hasPlayingVideo => isActive && isPlaying;
 
   /// Opens [video]; [queue] is the playlist used by next/previous.
-  void open(VideoModel video, {List<VideoModel>? queue}) {
+  void open(
+    VideoModel video, {
+    List<VideoModel>? queue,
+    int startAtMs = 0,
+  }) {
     if (queue != null) _queue = queue;
 
     if (_video?.id == video.id && _controller != null) {
@@ -60,8 +66,11 @@ class VideoSession extends ChangeNotifier {
 
     _cancelReadySubscription();
     _cancelPlaybackSubscription();
+    _positionTimer?.cancel();
+    _positionTimer = null;
     _controller?.close();
     _video = video;
+    _pendingInitialPositionMs = startAtMs < 0 ? 0 : startAtMs;
     _index = _queue.indexWhere((v) => v.id == video.id);
     if (_index < 0) _index = 0;
     final controller = YoutubePlayerController.fromVideoId(
@@ -79,7 +88,14 @@ class VideoSession extends ChangeNotifier {
     );
     _controller = controller;
     _bindPlaybackStream(controller);
-    _pip.syncPlaying(false, title: video.title);
+    _pip.syncPlaying(
+      false,
+      videoId: video.id,
+      title: video.title,
+      artist: video.channelName,
+      positionMs: _pendingInitialPositionMs,
+    );
+    _startPositionPersistence(controller);
     _playWhenReady(controller);
     _expanded = true;
     _history.addToHistory(video);
@@ -89,17 +105,79 @@ class VideoSession extends ChangeNotifier {
   /// Mirrors playback state and current title to Android media controls.
   void _bindPlaybackStream(YoutubePlayerController controller) {
     _cancelPlaybackSubscription();
+    var previousPlaying = false;
     _playbackSubscription = controller.stream.listen((value) {
       if (!identical(_controller, controller)) return;
       final playing = value.playerState == PlayerState.playing;
-      _pip.setPlaying(playing, title: _video?.title);
+      final video = _video;
+      if (video != null) {
+        _pip.setPlaying(
+          playing,
+          videoId: video.id,
+          title: video.title,
+          artist: video.channelName,
+        );
+      }
+      if (previousPlaying && !playing) _persistCurrentPosition(controller);
+      previousPlaying = playing;
       if (playing) _wasPlayingBeforeLifecycle = false;
     });
   }
 
+  void _startPositionPersistence(YoutubePlayerController controller) {
+    _positionTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      _persistCurrentPosition(controller);
+    });
+  }
+
+  void _persistCurrentPosition(YoutubePlayerController controller) {
+    final video = _video;
+    if (video == null ||
+        !identical(_controller, controller) ||
+        !controller.value.isReady ||
+        _pendingInitialPositionMs > 0) {
+      return;
+    }
+    final positionMs = (controller.currentTime * 1000).round().clamp(0, 1 << 62).toInt();
+    unawaited(
+      _pip.savePlaybackState(
+        videoId: video.id,
+        title: video.title,
+        artist: video.channelName,
+        positionMs: positionMs,
+      ),
+    );
+  }
+
+  Future<void> resumeFromMediaControl(Map<String, dynamic>? state) async {
+    if (isActive) {
+      play();
+      return;
+    }
+
+    final videoId = state?['lastVideoId']?.toString() ?? '';
+    if (videoId.isEmpty) return;
+    final title = state?['lastTitle']?.toString().trim();
+    final artist = state?['lastArtist']?.toString().trim();
+    final rawPosition = state?['lastPositionMs'];
+    final positionMs = rawPosition is num
+        ? rawPosition.toInt().clamp(0, 1 << 62).toInt()
+        : int.tryParse(rawPosition?.toString() ?? '') ?? 0;
+    final video = VideoModel(
+      id: videoId,
+      title: title == null || title.isEmpty ? 'Video terakhir' : title,
+      channelName: artist == null || artist.isEmpty ? 'Background Play' : artist,
+      thumbnail: 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
+      viewCount: '',
+      publishedAt: '',
+      duration: '',
+    );
+    open(video, queue: [video], startAtMs: positionMs);
+  }
+
   void _playWhenReady(YoutubePlayerController controller) {
     if (controller.value.isReady) {
-      controller.playVideo();
+      _beginPlayback(controller);
       return;
     }
 
@@ -107,8 +185,20 @@ class VideoSession extends ChangeNotifier {
     _readySubscription = controller.stream.listen((value) {
       if (!value.isReady || !identical(_controller, controller)) return;
       _cancelReadySubscription();
-      controller.playVideo();
+      _beginPlayback(controller);
     });
+  }
+
+  void _beginPlayback(YoutubePlayerController controller) {
+    final startAtMs = _pendingInitialPositionMs;
+    _pendingInitialPositionMs = 0;
+    if (startAtMs > 0) {
+      controller.seekTo(
+        seconds: startAtMs / 1000,
+        allowSeekAhead: true,
+      );
+    }
+    controller.playVideo();
   }
 
   void _cancelReadySubscription() {
@@ -194,6 +284,9 @@ class VideoSession extends ChangeNotifier {
   void close() {
     _cancelReadySubscription();
     _cancelPlaybackSubscription();
+    _positionTimer?.cancel();
+    _positionTimer = null;
+    _pendingInitialPositionMs = 0;
     _controller?.close();
     _controller = null;
     _video = null;
