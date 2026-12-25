@@ -20,9 +20,12 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.util.Log
 
 class MediaPlaybackService : Service() {
     companion object {
+        @Volatile
+        var activeInstance: MediaPlaybackService? = null
         private const val CHANNEL_ID = "dplayer_media_playback"
         private const val CHANNEL_NAME = "Pemutaran media"
         private const val NOTIFICATION_ID = 1101
@@ -38,12 +41,14 @@ class MediaPlaybackService : Service() {
         const val ACTION_PREVIOUS = "com.trexz.youtube_player_app.MEDIA_PREVIOUS"
         const val ACTION_TOGGLE_PLAYBACK = "com.trexz.youtube_player_app.MEDIA_TOGGLE_PLAYBACK"
         const val ACTION_STOP_PLAYBACK = "com.trexz.youtube_player_app.MEDIA_STOP_PLAYBACK"
+        const val ACTION_UPDATE_STATUS = "com.trexz.youtube_player_app.MEDIA_UPDATE_STATUS"
 
         const val EXTRA_PLAYING = "playing"
         const val EXTRA_TITLE = "title"
         const val EXTRA_ARTIST = "artist"
         const val EXTRA_VIDEO_ID = "videoId"
         const val EXTRA_POSITION_MS = "positionMs"
+        const val EXTRA_STATUS = "status"
 
         const val PREFS_NAME = "dplayer_media_playback"
         const val KEY_LAST_VIDEO_ID = "lastVideoId"
@@ -73,11 +78,13 @@ class MediaPlaybackService : Service() {
     private var title = "dPlayer"
     private var artist = "Background Play"
     private var positionMs = 0L
+    private var statusText = ""
     private var isForeground = false
     private var serviceDestroyed = false
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         loadLastPlaybackState()
         try {
             createNotificationChannel()
@@ -103,9 +110,21 @@ class MediaPlaybackService : Service() {
                     MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS,
             )
             setCallback(object : MediaSession.Callback() {
-                override fun onPlay() = handlePlay()
-                override fun onPause() = handlePause()
-                override fun onStop() = handleStop()
+                override fun onPlay() {
+                    Log.d("BG_AUDIO", "MediaSession onPlay")
+                    handlePlay()
+                }
+
+                override fun onPause() {
+                    Log.d("BG_AUDIO", "MediaSession onPause")
+                    handlePause()
+                }
+
+                override fun onStop() {
+                    Log.d("BG_AUDIO", "MediaSession onStop")
+                    handleStop()
+                }
+
                 override fun onSkipToNext() = sendMediaCommand("next")
                 override fun onSkipToPrevious() = sendMediaCommand("previous")
             }, mainHandler)
@@ -117,10 +136,12 @@ class MediaPlaybackService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_PLAY -> {
+                Log.d("BG_AUDIO", "onStartCommand ACTION_PLAY")
                 handlePlay()
                 return START_NOT_STICKY
             }
             ACTION_PAUSE -> {
+                Log.d("BG_AUDIO", "onStartCommand ACTION_PAUSE")
                 handlePause()
                 return START_NOT_STICKY
             }
@@ -156,6 +177,10 @@ class MediaPlaybackService : Service() {
                 }
                 updateWakeLock()
                 updateAudioFocus()
+                return START_NOT_STICKY
+            }
+            ACTION_UPDATE_STATUS -> {
+                updateStatus(intent?.getStringExtra(EXTRA_STATUS).orEmpty())
                 return START_NOT_STICKY
             }
         }
@@ -196,6 +221,9 @@ class MediaPlaybackService : Service() {
         intent?.getStringExtra(EXTRA_ARTIST)?.trim()?.takeIf { it.isNotBlank() }?.let { artist = it }
         if (intent?.hasExtra(EXTRA_POSITION_MS) == true) {
             positionMs = intent.getLongExtra(EXTRA_POSITION_MS, positionMs).coerceAtLeast(0L)
+        }
+        if (intent?.hasExtra(EXTRA_STATUS) == true) {
+            statusText = intent.getStringExtra(EXTRA_STATUS).orEmpty().trim().take(120)
         }
         persistPlaybackState()
     }
@@ -272,6 +300,19 @@ class MediaPlaybackService : Service() {
             }
         } catch (_: Exception) {
             // Keep in-memory position if prefs are unavailable.
+        }
+    }
+
+    /// Updates the notification subtitle with a short background-audio status
+    /// or error (e.g. "BG: Resolving..." / "BG Error: 403").
+    fun updateStatus(status: String) {
+        if (serviceDestroyed) return
+        statusText = status.trim().take(120)
+        Log.d("BG_AUDIO", "notification status=\"$statusText\"")
+        try {
+            if (isForeground) updateForegroundNotification()
+        } catch (_: Exception) {
+            // Status update failure must not crash playback.
         }
     }
 
@@ -405,10 +446,12 @@ class MediaPlaybackService : Service() {
         } else {
             Notification.Builder(this)
         }
+        val contentText = if (statusText.isNotBlank()) statusText else artist
         builder
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(title)
-            .setContentText(artist)
+            .setContentText(contentText)
+            .setSubText(if (statusText.isNotBlank()) statusText else null)
             .setCategory(Notification.CATEGORY_TRANSPORT)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
@@ -523,16 +566,20 @@ class MediaPlaybackService : Service() {
                 )
             }
             hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        } catch (_: SecurityException) {
+            Log.d("BG_AUDIO", "requestAudioFocus result=$result granted=$hasAudioFocus")
+        } catch (e: SecurityException) {
+            Log.w("BG_AUDIO", "requestAudioFocus SecurityException", e)
             hasAudioFocus = false
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             // Audio focus failure must not crash the media service.
+            Log.w("BG_AUDIO", "requestAudioFocus failed", e)
             hasAudioFocus = false
         }
     }
 
     private fun abandonAudioFocus() {
         if (!hasAudioFocus && audioFocusRequest == null) return
+        Log.d("BG_AUDIO", "abandonAudioFocus")
         try {
             audioManager?.let { manager ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -561,10 +608,13 @@ class MediaPlaybackService : Service() {
                 setReferenceCounted(false)
                 acquire()
             }
-        } catch (_: SecurityException) {
+            Log.d("BG_AUDIO", "acquireWakeLock held=${wakeLock?.isHeld == true}")
+        } catch (e: SecurityException) {
+            Log.w("BG_AUDIO", "acquireWakeLock SecurityException", e)
             wakeLock = null
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             // WakeLock failure should not crash the media service.
+            Log.w("BG_AUDIO", "acquireWakeLock failed", e)
             wakeLock = null
         }
     }
@@ -572,7 +622,10 @@ class MediaPlaybackService : Service() {
     private fun releaseWakeLock() {
         try {
             wakeLock?.let { lock ->
-                if (lock.isHeld) lock.release()
+                if (lock.isHeld) {
+                    lock.release()
+                    Log.d("BG_AUDIO", "releaseWakeLock")
+                }
             }
         } catch (_: Exception) {
             // The lock can already have been released by the system.
@@ -583,6 +636,7 @@ class MediaPlaybackService : Service() {
 
     override fun onDestroy() {
         serviceDestroyed = true
+        if (activeInstance === this) activeInstance = null
         mainHandler.removeCallbacksAndMessages(null)
         releaseWakeLock()
         abandonAudioFocus()

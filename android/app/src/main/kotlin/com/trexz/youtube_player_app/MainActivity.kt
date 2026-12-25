@@ -47,6 +47,7 @@ class MainActivity : FlutterActivity() {
     private var mediaPlayFallbackGeneration = 0
     private var isActivityInForeground = false
     private var backgroundPlaybackServiceStarted = false
+    private var backgroundAudioStatus = ""
     private var backgroundVisibilityOverride = false
     private var notificationPermissionRequested = false
     private var receiverRegistered = false
@@ -233,6 +234,16 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(true)
                 }
+                "updateBackgroundAudioStatus" -> {
+                    val status = call.argument<String>("status").orEmpty().trim().take(120)
+                    backgroundAudioStatus = status
+                    try {
+                        MediaPlaybackService.activeInstance?.updateStatus(status)
+                    } catch (_: Exception) {
+                        // Notification/status update must never crash the app.
+                    }
+                    result.success(true)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -404,6 +415,7 @@ class MainActivity : FlutterActivity() {
                 MediaPlaybackService.KEY_LAST_POSITION_MS,
                 0L,
             ))
+            .putExtra(MediaPlaybackService.EXTRA_STATUS, backgroundAudioStatus)
     }
 
     private fun startBackgroundPlaybackService() {

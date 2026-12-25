@@ -31,6 +31,31 @@ class BackgroundAudioService {
 
   static const Duration _syncInterval = Duration(seconds: 2);
 
+  /// Standard headers for YouTube CDN streams. Some URLs reject ExoPlayer's
+  /// default user agent with HTTP 403.
+  static const Map<String, String> _streamHeaders = {
+    'User-Agent':
+        'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip',
+    'Accept': '*/*',
+    'Accept-Language': 'en-US,en;q=0.9',
+  };
+
+  /// Primary clients requested by the background-audio resolver. `ios` is
+  /// intentionally kept as a fallback alongside Android clients because
+  /// YouTube frequently blocks one client with 403 at a time.
+  static final List<YoutubeApiClient> _primaryYtClients = [
+    YoutubeApiClient.androidVr,
+    YoutubeApiClient.ios,
+    YoutubeApiClient.android,
+  ];
+
+  static final List<YoutubeApiClient> _fallbackYtClients = [
+    YoutubeApiClient.androidSdkless,
+    YoutubeApiClient.androidVr,
+    YoutubeApiClient.ios,
+    YoutubeApiClient.tv,
+  ];
+
   final YoutubeExplode _youtube = YoutubeExplode();
   final AudioPlayer _player = AudioPlayer(
     // Android MediaPlaybackService owns audio focus and wake lock.
@@ -107,7 +132,11 @@ class BackgroundAudioService {
     try {
       final sameSource = _hasSource && _loadedVideoId == targetVideoId;
       if (!sameSource) {
-        final loaded = await _loadSource(targetVideoId, requestedPosition);
+        final loaded = await _loadSource(
+          targetVideoId,
+          requestedPosition,
+          token: token,
+        );
         if (!loaded || token != _operationToken) return false;
       } else if (position != null) {
         await _player.seek(requestedPosition);
@@ -117,20 +146,40 @@ class BackgroundAudioService {
 
       if (token != _operationToken) return false;
       _startPositionSync();
-      await _player.play();
-      if (token != _operationToken) return false;
-      _lastPosition = _clampDuration(_player.position);
+      debugPrint(
+        '[BG_AUDIO] PLAYER_PLAY_CALLED videoId=$targetVideoId '
+        'positionMs=${requestedPosition.inMilliseconds}',
+      );
+      _notifyStatus('BG: Playing');
+      // `just_audio`'s play() future completes only when playback pauses or
+      // finishes, so do not await it here.
+      _startPlayback(token);
+      debugPrint('[BG_AUDIO] PLAYER_PLAY_OK videoId=$targetVideoId');
+      _lastPosition = requestedPosition;
       await _persistPosition(force: true);
       return true;
+    } on PlayerException catch (error) {
+      return _failPlay(error, token);
+    } on PlayerInterruptedException catch (error) {
+      return _failPlay(error, token);
     } catch (error) {
-      debugPrint('BackgroundAudioService.play failed: $error');
-      if (token == _operationToken) {
-        _stopPositionSync();
-        await _safePause();
-        await _persistPosition(force: true);
-      }
-      return false;
+      return _failPlay(error, token);
     }
+  }
+
+  void _startPlayback(int token) {
+    unawaited(
+      _player.play().catchError((Object error, StackTrace stackTrace) {
+        if (_disposed || token != _operationToken) return;
+        debugPrint(
+          '[BG_AUDIO] BG_ERROR: play() failed: ${_formatError(error)}\n'
+          '$stackTrace',
+        );
+        _notifyStatus('BG Error: ${_shortError(error)}');
+        _stopPositionSync();
+        unawaited(_safePause());
+      }),
+    );
   }
 
   /// Pauses native playback and saves the exact current position.
@@ -141,8 +190,10 @@ class BackgroundAudioService {
     try {
       await _persistPosition(force: true);
       await _player.pause();
+      _notifyStatus('');
     } catch (error) {
-      debugPrint('BackgroundAudioService.pause failed: $error');
+      debugPrint('[BG_AUDIO] BG_ERROR: pause failed: ${_formatError(error)}');
+      _notifyStatus('BG Error: ${_shortError(error)}');
     }
   }
 
@@ -154,8 +205,10 @@ class BackgroundAudioService {
     try {
       await _persistPosition(force: true);
       await _player.stop();
+      _notifyStatus('');
     } catch (error) {
-      debugPrint('BackgroundAudioService.stop failed: $error');
+      debugPrint('[BG_AUDIO] BG_ERROR: stop failed: ${_formatError(error)}');
+      _notifyStatus('BG Error: ${_shortError(error)}');
     } finally {
       _hasSource = false;
       _loadedVideoId = null;
@@ -176,7 +229,7 @@ class BackgroundAudioService {
       _lastPosition = target;
       await _persistPosition(force: true);
     } catch (error) {
-      debugPrint('BackgroundAudioService.seek failed: $error');
+      debugPrint('[BG_AUDIO] BG_ERROR: seek failed: ${_formatError(error)}');
     }
   }
 
@@ -200,20 +253,58 @@ class BackgroundAudioService {
     } catch (_) {}
   }
 
-  Future<bool> _loadSource(String videoId, Duration position) async {
+  Future<bool> _loadSource(
+    String videoId,
+    Duration position, {
+    int? token,
+  }) async {
     // Try twice: a stream URL can expire between resolution and loading.
     for (var attempt = 0; attempt < 2; attempt++) {
-      final url = await _resolveAudioUrl(videoId);
-      if (url == null) continue;
+      if (token != null && token != _operationToken) return false;
+      final resolved = await _resolveAudioUrl(videoId);
+      if (resolved == null) continue;
+      if (token != null && token != _operationToken) return false;
       try {
-        await _player.setUrl(url, initialPosition: _clampDuration(position));
+        debugPrint(
+          '[BG_AUDIO] PLAYER_SET_URL_START container=${resolved.container} '
+          'bitrate=${resolved.bitrate}',
+        );
+        await _player.setUrl(
+          resolved.url,
+          headers: _streamHeaders,
+          initialPosition: _clampDuration(position),
+        );
+        if (token != null && token != _operationToken) return false;
         _hasSource = true;
         _loadedVideoId = videoId;
+        debugPrint(
+          '[BG_AUDIO] PLAYER_SET_URL_OK container=${resolved.container} '
+          'bitrate=${resolved.bitrate}',
+        );
+        _notifyStatus('BG: Stream ready');
         return true;
+      } on PlayerException catch (error) {
+        debugPrint(
+          '[BG_AUDIO] BG_ERROR: setUrl PlayerException '
+          '(attempt ${attempt + 1}): ${_formatError(error)}',
+        );
+        _notifyStatus('BG Error: ${_shortError(error)}');
+        _hasSource = false;
+        _loadedVideoId = null;
+      } on PlayerInterruptedException catch (error) {
+        debugPrint(
+          '[BG_AUDIO] BG_ERROR: setUrl interrupted '
+          '(attempt ${attempt + 1}): ${_formatError(error)}',
+        );
+        _notifyStatus('BG Error: ${_shortError(error)}');
+        _hasSource = false;
+        _loadedVideoId = null;
       } catch (error) {
         debugPrint(
-          'BackgroundAudioService stream load failed (attempt ${attempt + 1}): $error',
+          '[BG_AUDIO] BG_ERROR: setUrl failed '
+          '(attempt ${attempt + 1}): ${_formatError(error)}',
         );
+        _notifyStatus('BG Error: ${_shortError(error)}');
         _hasSource = false;
         _loadedVideoId = null;
       }
@@ -221,19 +312,77 @@ class BackgroundAudioService {
     return false;
   }
 
-  Future<String?> _resolveAudioUrl(String videoId) async {
+  Future<({String url, String container, int bitrate})?> _resolveAudioUrl(
+    String videoId,
+  ) async {
+    debugPrint('[BG_AUDIO] START_RESOLVE videoId=$videoId');
+    _notifyStatus('BG: Resolving...');
     try {
-      final manifest = await _youtube.videos.streamsClient.getManifest(videoId);
-      final audio = manifest.audioOnly.withHighestBitrate();
-      return audio.url.toString();
+      final manifest = await _fetchManifest(videoId);
+      final audioStreams = manifest.audioOnly;
+      if (audioStreams.isEmpty) {
+        const message = 'audioOnly stream list is empty';
+        debugPrint('[BG_AUDIO] BG_ERROR: $message videoId=$videoId');
+        _notifyStatus('BG Error: No audio stream');
+        return null;
+      }
+
+      final compatibleMp4 = audioStreams.where((stream) {
+        final name = stream.container.name.toLowerCase();
+        final isDefaultTrack =
+            stream.audioTrack == null || stream.audioTrack!.audioIsDefault;
+        return (name == 'mp4' || name == 'm4a') && isDefaultTrack;
+      }).toList()
+        ..sort((a, b) => b.bitrate.compareTo(a.bitrate));
+
+      final selected = compatibleMp4.isNotEmpty
+          ? compatibleMp4.first
+          : audioStreams.withHighestBitrate();
+      final url = selected.url.toString();
+      debugPrint(
+        '[BG_AUDIO] STREAM_URL_OK container=${selected.container.name} '
+        'bitrate=${selected.bitrate.bitsPerSecond} url=$url',
+      );
+      return (
+        url: url,
+        container: selected.container.name,
+        bitrate: selected.bitrate.bitsPerSecond,
+      );
+    } on YoutubeExplodeException catch (error) {
+      debugPrint('[BG_AUDIO] BG_ERROR: resolve YoutubeExplodeException: ${_formatError(error)}');
+      _notifyStatus('BG Error: ${_shortError(error)}');
+      return null;
     } catch (error) {
-      debugPrint('BackgroundAudioService stream resolve failed: $error');
+      debugPrint('[BG_AUDIO] BG_ERROR: resolve failed: ${_formatError(error)}');
+      _notifyStatus('BG Error: ${_shortError(error)}');
       return null;
     }
   }
 
+  Future<StreamManifest> _fetchManifest(String videoId) async {
+    try {
+      debugPrint('[BG_AUDIO] GET_MANIFEST primaryClients=$_primaryYtClients');
+      return await _youtube.videos.streamsClient.getManifest(
+        videoId,
+        ytClients: _primaryYtClients,
+      );
+    } catch (error) {
+      debugPrint(
+        '[BG_AUDIO] BG_ERROR: primary ytClients failed: ${_formatError(error)}',
+      );
+    }
+    debugPrint('[BG_AUDIO] RETRY_FALLBACK_CLIENTS ytClients=$_fallbackYtClients');
+    return _youtube.videos.streamsClient.getManifest(
+      videoId,
+      ytClients: _fallbackYtClients,
+    );
+  }
+
   void _handlePlayerError(PlayerException error) {
-    debugPrint('BackgroundAudioService player error: $error');
+    debugPrint(
+      '[BG_AUDIO] BG_ERROR: playerEvent: ${_formatError(error)}',
+    );
+    _notifyStatus('BG Error: ${_shortError(error)}');
     final videoId = _videoId;
     if (_disposed || videoId == null || videoId.isEmpty || !_hasSource) {
       return;
@@ -251,19 +400,74 @@ class BackgroundAudioService {
       // Expired URLs need a fresh manifest resolution.
       _hasSource = false;
       _loadedVideoId = null;
-      final loaded = await _loadSource(videoId, resumePosition);
+      debugPrint(
+        '[BG_AUDIO] RECOVER_START videoId=$videoId '
+        'positionMs=${resumePosition.inMilliseconds} wasPlaying=$wasPlaying',
+      );
+      final loaded = await _loadSource(
+        videoId,
+        resumePosition,
+        token: token,
+      );
       if (!loaded || token != _operationToken) return;
       if (wasPlaying) {
         _startPositionSync();
-        await _player.play();
+        debugPrint('[BG_AUDIO] PLAYER_PLAY_CALLED videoId=$videoId (recover)');
+        _startPlayback(token);
+        debugPrint('[BG_AUDIO] PLAYER_PLAY_OK videoId=$videoId (recover)');
+        _lastPosition = resumePosition;
+        await _persistPosition(force: true);
       } else {
         await _player.pause();
       }
     } catch (error) {
-      debugPrint('BackgroundAudioService recovery failed: $error');
+      debugPrint(
+        '[BG_AUDIO] BG_ERROR: recovery failed: ${_formatError(error)}',
+      );
+      _notifyStatus('BG Error: ${_shortError(error)}');
     } finally {
       _recovering = false;
     }
+  }
+
+  Future<bool> _failPlay(Object error, int token) async {
+    if (token != _operationToken) {
+      debugPrint('[BG_AUDIO] PLAY_CANCELLED token=$token current=$_operationToken');
+      return false;
+    }
+    debugPrint('[BG_AUDIO] BG_ERROR: play failed: ${_formatError(error)}');
+    _notifyStatus('BG Error: ${_shortError(error)}');
+    _stopPositionSync();
+    await _safePause();
+    await _persistPosition(force: true);
+    return false;
+  }
+
+  void _notifyStatus(String status) {
+    debugPrint('[BG_AUDIO] STATUS=$status');
+    unawaited(PipService.instance.updateBackgroundAudioStatus(status));
+  }
+
+  String _formatError(Object error) {
+    if (error is PlayerException) {
+      return 'PlayerException(code=${error.code}, message=${error.message})';
+    }
+    if (error is PlayerInterruptedException) {
+      return 'PlayerInterruptedException(message=${error.message})';
+    }
+    return '${error.runtimeType}: $error';
+  }
+
+  String _shortError(Object error) {
+    final text = error is PlayerException
+        ? (error.message ?? error.toString())
+        : error.toString();
+    final statusMatch = RegExp(r'\b([45]\d{2})\b').firstMatch(text);
+    if (statusMatch != null) return statusMatch.group(1)!;
+    final singleLine = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (singleLine.isEmpty) return error.runtimeType.toString();
+    if (singleLine.length <= 48) return singleLine;
+    return '${singleLine.substring(0, 45)}...';
   }
 
   Future<void> _handleCompleted() async {
@@ -273,6 +477,7 @@ class BackgroundAudioService {
     try {
       await _persistPosition(force: true);
       await _player.pause();
+      _notifyStatus('');
     } catch (_) {
       // Completion handling must never crash the app.
     }
@@ -327,7 +532,10 @@ class BackgroundAudioService {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setInt(lastPositionMsKey, positionMs);
     } catch (error) {
-      debugPrint('BackgroundAudioService position persistence failed: $error');
+      debugPrint(
+        '[BG_AUDIO] BG_ERROR: position persistence failed: '
+        '${_formatError(error)}',
+      );
     }
 
     final videoId = _videoId;

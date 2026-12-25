@@ -487,6 +487,20 @@ class VideoSession extends ChangeNotifier {
         break;
       case AppLifecycleState.paused:
         _isAppInBackground = true;
+        final logVideo = _video;
+        final logController = _controller;
+        final logPositionMs = logController == null
+            ? 0
+            : (logController.currentTime * 1000)
+                .round()
+                .clamp(0, 1 << 62)
+                .toInt();
+        debugPrint(
+          '[BG_AUDIO] LIFECYCLE_PAUSED isPlaying=$isPlaying '
+          'isEnteringPip=${_pip.isEnteringPip} '
+          'lastVideoId=${logVideo?.id ?? _backgroundAudio.currentVideoId ?? ''} '
+          'lastPositionMs=$logPositionMs',
+        );
         if (_pip.isInPip.value) {
           // Do NOT switch to native audio while in PiP mode.
           resumePlaybackIfNeeded();

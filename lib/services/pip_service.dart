@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -27,15 +29,21 @@ class PipService {
   VoidCallback? onPlaybackStop;
 
   bool _isPlaying = false;
+  bool _isEnteringPip = false;
+  Timer? _pipEnterFallback;
   String? _videoId;
   String? _videoTitle;
   String? _artist;
   int _positionMs = 0;
 
+  /// True while the Dart side is waiting for Android to enter PiP.
+  bool get isEnteringPip => _isEnteringPip;
+
   Future<void> _handleCall(MethodCall call) async {
     try {
       switch (call.method) {
         case 'pipModeChanged':
+          _clearEnteringPip();
           isInPip.value = call.arguments == true;
           break;
         case 'pipTogglePlayback':
@@ -71,14 +79,34 @@ class PipService {
 
   /// Asks Android to enter PiP. Returns false when unsupported.
   Future<bool> enterPip() async {
+    _isEnteringPip = true;
+    _pipEnterFallback?.cancel();
     try {
       final result = await _channel.invokeMethod<bool>('enterPip');
-      return result ?? false;
+      if (result != true) {
+        _clearEnteringPip();
+        return false;
+      }
+      // Native clears its own entering flag on the PiP callback or after a
+      // short fallback, so mirror that timeout for lifecycle logging.
+      _pipEnterFallback = Timer(
+        const Duration(milliseconds: 1200),
+        _clearEnteringPip,
+      );
+      return true;
     } on PlatformException {
+      _clearEnteringPip();
       return false;
     } on MissingPluginException {
+      _clearEnteringPip();
       return false;
     }
+  }
+
+  void _clearEnteringPip() {
+    _pipEnterFallback?.cancel();
+    _pipEnterFallback = null;
+    _isEnteringPip = false;
   }
 
   /// Allows or blocks the automatic PiP when the user presses Home.
@@ -201,6 +229,20 @@ class PipService {
       });
     } on PlatformException {
       // Native prefs can lag by one tick; the next tick will retry.
+    } on MissingPluginException {
+      // Not running on Android.
+    }
+  }
+
+  /// Shows a short background-audio status/error line in the media
+  /// notification (e.g. "BG: Resolving..." or "BG Error: 403").
+  Future<void> updateBackgroundAudioStatus(String status) async {
+    try {
+      await _channel.invokeMethod('updateBackgroundAudioStatus', {
+        'status': status,
+      });
+    } on PlatformException {
+      // Notification may not be attached to a running service yet.
     } on MissingPluginException {
       // Not running on Android.
     }
