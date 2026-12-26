@@ -59,4 +59,23 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: dPlayer ${{ steps.version.outputs.version }}
           files: app/build/outputs/apk/release/*.apk
-          generate_release_notes: true
+          generate_release_notes: false
+          body: |
+            ## dPlayer (Release Terbaru)
+
+            Aplikasi pemutar video & audio ringan tanpa iklan untuk Android, dengan tampilan **Dark Smooth & Modern Rounded**.
+
+            ### Pembaruan pada rilis ini
+            - **Tema Dark Smooth & Rounded UI:** Palet gelap lembut (`#121316` / `#1C1E24` / `#252830`), aksen `#FF4D4F`, thumbnail video membulat `12dp`, badge durasi *pill* `6dp`, dan tombol aksi bergaya *pill*.
+            - **Pembersihan Dialog Awal:** Menghapus pop-up kampanye "Keep Android Open" agar pengalaman awal lebih bersih.
+            - **Stabilitas Build & Keystore:** Perbaikan resolusi path keystore release agar pembaruan aplikasi berjalan mulus.
+            - **Fitur Utama:** Background audio playback, Popup/PiP player, Riwayat Tontonan (History) lokal, Subscriptions & Playlist lokal, serta default wilayah konten Indonesia (`ID`).
+
+            ### Catatan & Atribusi Source Code
+            - **Developer / Modifikasi:** Dadung Kawuk (`venomcoeg`)
+            - **Basis Source Code (Upstream):** Aplikasi ini dibangun berdasarkan proyek open-source **[NewPipe](https://github.com/TeamNewPipe/NewPipe)** oleh **TeamNewPipe**, didistribusikan di bawah lisensi **GNU General Public License v3.0 (GPLv3)**.
+            - **Catatan:** Versi dPlayer berbasis Flutter sebelumnya tetap disimpan di branch `legacy-flutter`.
+
+            ### Cara Pasang
+            1. Unduh file **`app-release.apk`** di bagian **Assets** di bawah.
+            2. Pasang langsung di HP Android (bisa menimpa versi dPlayer berbasis NewPipe sebelumnya).
