@@ -745,6 +745,24 @@ public class MainActivity extends AppCompatActivity {
         // interacts with a fragment inside fragment_holder so all back presses should be
         // handled by it
         if (bottomSheetHiddenOrCollapsed()) {
+            // dPlayer: Back from the main menu while the mini-player is actively playing a video
+            // enters native PiP instead of exiting the app (only when Popup/PiP is the default).
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPictureInPictureMode()
+                    && PlayerHelper.getMinimizeOnExitAction(this)
+                            == PlayerHelper.MinimizeMode.MINIMIZE_ON_EXIT_MODE_POPUP) {
+                final Fragment fragmentPlayer = getSupportFragmentManager()
+                        .findFragmentById(R.id.fragment_player_holder);
+                if (fragmentPlayer instanceof VideoDetailFragment) {
+                    final Player player = ((VideoDetailFragment) fragmentPlayer).getPlayer();
+                    if (player != null && player.isPlaying() && player.videoPlayerSelected()) {
+                        Log.d(TAG, "onBackPressed: entering native PiP from main menu");
+                        if (enterNativePiP(player.getVideoAspectRatio())) {
+                            return;
+                        }
+                    }
+                }
+            }
+
             final FragmentManager fm = getSupportFragmentManager();
             final Fragment fragment = fm.findFragmentById(R.id.fragment_holder);
             // If current fragment implements BackPressable (i.e. can/wanna handle back press)

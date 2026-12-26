@@ -719,32 +719,16 @@ public final class VideoDetailFragment
         }
 
         // If we are in fullscreen mode just exit from it via first back press, keeping playback
-        // running so the next back press can enter native PiP.
+        // running in normal/portrait mode.
         if (isFullscreen()) {
             restoreDefaultOrientation();
             setAutoPlay(false);
             return true;
         }
 
-        // dPlayer: back while playing in normal/portrait mode enters native Android PiP.
-        if (isPlayerAvailable() && player.isPlaying() && activity != null) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                    && activity instanceof MainActivity
-                    && ((MainActivity) activity).enterNativePiP(
-                            player.getVideoAspectRatio())) {
-                return true;
-            }
-            // Fallback on pre-O devices or when native PiP is unavailable.
-            if (Settings.canDrawOverlays(activity)) {
-                Log.d(TAG, "onBackPressed: falling back to overlay Popup player");
-                player.setRecovery();
-                NavigationHelper.playOnPopupPlayer(activity, player.getPlayQueue(), true);
-                return true;
-            } else {
-                Log.w(TAG, "onBackPressed: popup blocked, overlay permission not granted");
-                PermissionHelper.isPopupEnabledElseAsk(activity);
-            }
-        }
+        // In normal/portrait mode, back collapses the detail sheet to the mini-player
+        // (default NewPipe behavior). Native PiP is only triggered on Home or on Back
+        // from the main menu while the mini-player is actively playing.
 
         // If we have something in history of played items we replay it here
         if (isPlayerAvailable()

@@ -432,7 +432,10 @@
                             android:paddingVertical="10dp"
                             android:includeFontPadding="false"
                             android:text="@string/controls_add_to_playlist_title"
-                            android:textSize="@dimen/detail_control_text_size" />
+                            android:textSize="@dimen/detail_control_text_size"
+                            android:maxLines="1"
+                            android:ellipsize="end"
+                            android:paddingHorizontal="2dp" />
 
                         <org.schabi.newpipe.views.NewPipeTextView
                             android:id="@+id/detail_controls_background"
@@ -453,7 +456,10 @@
                             android:paddingVertical="10dp"
                             android:includeFontPadding="false"
                             android:text="@string/controls_background_title"
-                            android:textSize="@dimen/detail_control_text_size" />
+                            android:textSize="@dimen/detail_control_text_size"
+                            android:maxLines="1"
+                            android:ellipsize="end"
+                            android:paddingHorizontal="2dp" />
 
                         <org.schabi.newpipe.views.NewPipeTextView
                             android:id="@+id/detail_controls_popup"
@@ -474,7 +480,10 @@
                             android:paddingVertical="10dp"
                             android:includeFontPadding="false"
                             android:text="@string/controls_popup_title"
-                            android:textSize="@dimen/detail_control_text_size" />
+                            android:textSize="@dimen/detail_control_text_size"
+                            android:maxLines="1"
+                            android:ellipsize="end"
+                            android:paddingHorizontal="2dp" />
 
                         <org.schabi.newpipe.views.NewPipeTextView
                             android:id="@+id/detail_controls_download"
@@ -495,7 +504,10 @@
                             android:paddingVertical="10dp"
                             android:includeFontPadding="false"
                             android:text="@string/download"
-                            android:textSize="@dimen/detail_control_text_size" />
+                            android:textSize="@dimen/detail_control_text_size"
+                            android:maxLines="1"
+                            android:ellipsize="end"
+                            android:paddingHorizontal="2dp" />
 
                     </LinearLayout>
 
@@ -529,7 +541,10 @@
                             android:paddingVertical="10dp"
                             android:includeFontPadding="false"
                             android:text="@string/share"
-                            android:textSize="@dimen/detail_control_text_size" />
+                            android:textSize="@dimen/detail_control_text_size"
+                            android:maxLines="1"
+                            android:ellipsize="end"
+                            android:paddingHorizontal="2dp" />
 
                         <org.schabi.newpipe.views.NewPipeTextView
                             android:id="@+id/detail_controls_open_in_browser"
@@ -550,7 +565,10 @@
                             android:paddingVertical="10dp"
                             android:includeFontPadding="false"
                             android:text="@string/open_in_browser"
-                            android:textSize="@dimen/detail_control_text_size" />
+                            android:textSize="@dimen/detail_control_text_size"
+                            android:maxLines="1"
+                            android:ellipsize="end"
+                            android:paddingHorizontal="2dp" />
 
                         <org.schabi.newpipe.views.NewPipeTextView
                             android:id="@+id/detail_controls_play_with_kodi"
@@ -571,7 +589,10 @@
                             android:paddingVertical="10dp"
                             android:includeFontPadding="false"
                             android:text="@string/play_with_kodi_title"
-                            android:textSize="@dimen/detail_control_text_size" />
+                            android:textSize="@dimen/detail_control_text_size"
+                            android:maxLines="1"
+                            android:ellipsize="end"
+                            android:paddingHorizontal="2dp" />
 
                         <org.schabi.newpipe.views.NewPipeTextView
                             android:id="@+id/detail_controls_crash_the_player"
@@ -592,7 +613,10 @@
                             android:paddingVertical="10dp"
                             android:includeFontPadding="false"
                             android:text="@string/crash_the_player"
-                            android:textSize="@dimen/detail_control_text_size" />
+                            android:textSize="@dimen/detail_control_text_size"
+                            android:maxLines="1"
+                            android:ellipsize="end"
+                            android:paddingHorizontal="2dp" />
 
                     </LinearLayout>
 
