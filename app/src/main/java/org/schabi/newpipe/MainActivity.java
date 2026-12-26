@@ -527,6 +527,10 @@ public class MainActivity extends AppCompatActivity {
         Localization.initPrettyTime(Localization.resolvePrettyTime());
         super.onResume();
 
+        // Reset native PiP state and restore normal UI whenever returning to the Activity.
+        nativePipRequested = false;
+        syncPictureInPictureUi();
+
         // Close drawer on return, and don't show animation,
         // so it looks like the drawer isn't open when the user returns to MainActivity
         mainBinding.getRoot().closeDrawer(GravityCompat.START, false);
@@ -694,13 +698,6 @@ public class MainActivity extends AppCompatActivity {
             nativePipRequested = false;
             return false;
         }
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        nativePipRequested = false;
-        syncPictureInPictureUi();
     }
 
     @Override
