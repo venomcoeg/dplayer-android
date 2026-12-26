@@ -54,6 +54,8 @@ import androidx.appcompat.content.res.AppCompatResources;
 import androidx.appcompat.widget.Toolbar;
 import androidx.coordinatorlayout.widget.CoordinatorLayout;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.Fragment;
 import androidx.preference.PreferenceManager;
 
@@ -146,7 +148,7 @@ public final class VideoDetailFragment
         OnKeyDownListener {
     public static final String KEY_SWITCHING_PLAYERS = "switching_players";
 
-    private static final float MAX_OVERLAY_ALPHA = 0.9f;
+    private static final float MAX_OVERLAY_ALPHA = 1.0f;
     private static final float MAX_PLAYER_HEIGHT = 0.7f;
 
     public static final String ACTION_SHOW_MAIN_PLAYER =
@@ -2432,8 +2434,16 @@ public final class VideoDetailFragment
      *
      * @param showMore whether main fragment should be expanded or not
      */
+    /** Peek height includes the system navigation bar inset so mini-player is fully visible. */
+    private int getMiniPlayerPeekHeight() {
+        final WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(binding.getRoot());
+        final int navBarBottom = insets != null
+                ? insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom : 0;
+        return getResources().getDimensionPixelSize(R.dimen.mini_player_height) + navBarBottom;
+    }
+
     private void manageSpaceAtTheBottom(final boolean showMore) {
-        final int peekHeight = getResources().getDimensionPixelSize(R.dimen.mini_player_height);
+        final int peekHeight = getMiniPlayerPeekHeight();
         final ViewGroup holder = requireActivity().findViewById(R.id.fragment_holder);
         final int newBottomPadding;
         if (showMore) {
@@ -2457,10 +2467,12 @@ public final class VideoDetailFragment
 
         final FrameLayout bottomSheetLayout = activity.findViewById(R.id.fragment_player_holder);
         bottomSheetBehavior = BottomSheetBehavior.from(bottomSheetLayout);
+        // Swipe/drag down behaves like Back 1x: collapse to mini-player, never hide.
+        bottomSheetBehavior.setHideable(false);
         bottomSheetBehavior.setState(lastStableBottomSheetState);
         updateBottomSheetState(lastStableBottomSheetState);
 
-        final int peekHeight = getResources().getDimensionPixelSize(R.dimen.mini_player_height);
+        final int peekHeight = getMiniPlayerPeekHeight();
         if (bottomSheetState != BottomSheetBehavior.STATE_HIDDEN) {
             manageSpaceAtTheBottom(false);
             bottomSheetBehavior.setPeekHeight(peekHeight);
@@ -2472,6 +2484,22 @@ public final class VideoDetailFragment
             }
         }
 
+        // Keep mini-player controls above the Android navigation bar on edge-to-edge devices.
+        ViewCompat.setOnApplyWindowInsetsListener(binding.getRoot(), (view, insets) -> {
+            final int navBarBottom =
+                    insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
+            if (bottomSheetBehavior.getState() != BottomSheetBehavior.STATE_HIDDEN) {
+                bottomSheetBehavior.setPeekHeight(getMiniPlayerPeekHeight());
+            }
+            binding.overlayLayout.setPadding(
+                    binding.overlayLayout.getPaddingLeft(),
+                    binding.overlayLayout.getPaddingTop(),
+                    binding.overlayLayout.getPaddingRight(),
+                    navBarBottom + getResources().getDimensionPixelSize(R.dimen.margin_small));
+            manageSpaceAtTheBottom(false);
+            return insets;
+        });
+
         bottomSheetCallback = new BottomSheetBehavior.BottomSheetCallback() {
             @Override
             public void onStateChanged(@NonNull final View bottomSheet, final int newState) {
@@ -2479,6 +2507,7 @@ public final class VideoDetailFragment
 
                 switch (newState) {
                     case BottomSheetBehavior.STATE_HIDDEN:
+                        bottomSheetBehavior.setHideable(true);
                         moveFocusToMainFragment(true);
                         manageSpaceAtTheBottom(true);
 
@@ -2487,6 +2516,7 @@ public final class VideoDetailFragment
                         cleanUp();
                         break;
                     case BottomSheetBehavior.STATE_EXPANDED:
+                        bottomSheetBehavior.setHideable(false);
                         moveFocusToMainFragment(false);
                         manageSpaceAtTheBottom(false);
 
@@ -2507,12 +2537,14 @@ public final class VideoDetailFragment
                         setOverlayLook(binding.appBarLayout, behavior, 1);
                         break;
                     case BottomSheetBehavior.STATE_COLLAPSED:
+                        bottomSheetBehavior.setHideable(false);
                         moveFocusToMainFragment(true);
                         manageSpaceAtTheBottom(false);
 
                         bottomSheetBehavior.setPeekHeight(peekHeight);
 
-                        // Re-enable clicks
+                        // Re-enable clicks and keep the mini-player container fully opaque
+                        binding.overlayLayout.setAlpha(MAX_OVERLAY_ALPHA);
                         setOverlayElementsClickable(true);
                         if (isPlayerAvailable()) {
                             player.UIs().get(MainPlayerUi.class)

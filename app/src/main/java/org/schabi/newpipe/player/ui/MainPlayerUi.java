@@ -396,6 +396,17 @@ public final class MainPlayerUi extends VideoPlayerUi implements View.OnLayoutCh
      */
     private void onFragmentStopped() {
         if (player.isPlaying() || player.isLoading()) {
+            // Native PiP was closed via its X button: never spawn the legacy overlay popup.
+            // MainActivity.onStop() will stop the player service cleanly.
+            final boolean exitingPip = getParentActivity()
+                    .map(activity -> activity instanceof MainActivity
+                            && ((MainActivity) activity).isExitingFromPip())
+                    .orElse(false);
+            if (exitingPip) {
+                Log.d(TAG, "onFragmentStopped: PiP closed, skipping popup and pausing playback");
+                player.pause();
+                return;
+            }
             // Native Android PiP keeps the main player running; do not switch to popup/background.
             final boolean nativePipActive = getParentActivity()
                     .map(activity -> activity instanceof MainActivity

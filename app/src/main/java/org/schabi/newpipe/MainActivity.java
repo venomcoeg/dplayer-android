@@ -127,6 +127,11 @@ public class MainActivity extends AppCompatActivity {
     private boolean servicesShown = false;
     /** True while native Android PiP is entered/requested, so minimize-on-exit is skipped. */
     private boolean nativePipRequested = false;
+    /** Tracks whether the Activity has ever been in native PiP during this window. */
+    private boolean wasInPictureInPictureMode = false;
+    /** Set when leaving native PiP towards stop/finish (e.g. PiP close X button). */
+    private boolean exitingFromPip = false;
+    private Runnable clearExitingFromPipRunnable;
 
     private BroadcastReceiver broadcastReceiver;
 
@@ -245,6 +250,21 @@ public class MainActivity extends AppCompatActivity {
         super.onStop();
         sharedPrefEditor.putBoolean(KEY_IS_IN_BACKGROUND, true).apply();
         Log.d(TAG, "App moved to background");
+
+        // Closing native PiP via its X button exits PiP and immediately stops the Activity.
+        // Do not fall back to the legacy overlay Popup Player; stop playback cleanly instead.
+        if (exitingFromPip) {
+            Log.d(TAG, "onStop: stopping player cleanly after native PiP was closed");
+            exitingFromPip = false;
+            final Fragment fragment = getSupportFragmentManager()
+                    .findFragmentById(R.id.fragment_player_holder);
+            if (fragment instanceof VideoDetailFragment) {
+                final Player player = ((VideoDetailFragment) fragment).getPlayer();
+                if (player != null && player.videoPlayerSelected()) {
+                    PlayerHolder.getInstance().stopService();
+                }
+            }
+        }
     }
     private void setupDrawer() throws ExtractionException {
         addDrawerMenuForCurrentService();
@@ -529,6 +549,9 @@ public class MainActivity extends AppCompatActivity {
 
         // Reset native PiP state and restore normal UI whenever returning to the Activity.
         nativePipRequested = false;
+        exitingFromPip = false;
+        wasInPictureInPictureMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && isInPictureInPictureMode();
         syncPictureInPictureUi();
 
         // Close drawer on return, and don't show animation,
@@ -611,6 +634,10 @@ public class MainActivity extends AppCompatActivity {
                 && isInPictureInPictureMode());
     }
 
+    public boolean isExitingFromPip() {
+        return exitingFromPip;
+    }
+
     /**
      * Aligns Activity chrome and the video detail UI with the real PiP state.
      * Always forces setPictureInPictureUi(false) when not in PiP so the fullscreen-black
@@ -622,6 +649,15 @@ public class MainActivity extends AppCompatActivity {
         }
         final boolean actuallyInPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 && isInPictureInPictureMode();
+        if (wasInPictureInPictureMode && !actuallyInPip) {
+            // PiP was dismissed (its close X button) and the Activity is heading to stop/finish.
+            exitingFromPip = true;
+            Log.d(TAG, "syncPictureInPictureUi: native PiP closed, suppressing popup fallback");
+            mainBinding.getRoot().removeCallbacks(clearExitingFromPipRunnable);
+            clearExitingFromPipRunnable = () -> exitingFromPip = false;
+            mainBinding.getRoot().postDelayed(clearExitingFromPipRunnable, 2000);
+        }
+        wasInPictureInPictureMode = actuallyInPip;
         nativePipRequested = actuallyInPip;
         final int chromeVisibility = actuallyInPip ? View.GONE : View.VISIBLE;
         mainBinding.toolbarLayout.getRoot().setVisibility(chromeVisibility);
@@ -661,6 +697,10 @@ public class MainActivity extends AppCompatActivity {
     public boolean enterNativePiP(@Nullable final Rational aspectRatio) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || mainBinding == null) {
             Log.w(TAG, "enterNativePiP: requires Android 8.0 (API 26)");
+            return false;
+        }
+        if (exitingFromPip) {
+            Log.d(TAG, "enterNativePiP: skipped while closing native PiP");
             return false;
         }
         if (isInPictureInPictureMode()) {
@@ -706,6 +746,7 @@ public class MainActivity extends AppCompatActivity {
         // dPlayer: Home / app switch enters native PiP only when actually leaving the app
         // and a video is actively playing with the Popup/PiP minimize setting.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPictureInPictureMode()
+                && !exitingFromPip
                 && PlayerHelper.getMinimizeOnExitAction(this)
                         == PlayerHelper.MinimizeMode.MINIMIZE_ON_EXIT_MODE_POPUP) {
             final Fragment fragment = getSupportFragmentManager()
