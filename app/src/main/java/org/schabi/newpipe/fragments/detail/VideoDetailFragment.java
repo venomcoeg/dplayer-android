@@ -815,6 +815,7 @@ public final class VideoDetailFragment
             }
             originalPipHeights.clear();
             originalPipVisibilities.clear();
+            setOverlayContentVisible();
         }
     }
 
@@ -2479,7 +2480,7 @@ public final class VideoDetailFragment
             manageSpaceAtTheBottom(false);
             bottomSheetBehavior.setPeekHeight(peekHeight);
             if (bottomSheetState == BottomSheetBehavior.STATE_COLLAPSED) {
-                binding.overlayLayout.setAlpha(MAX_OVERLAY_ALPHA);
+                setOverlayContentVisible();
             } else if (bottomSheetState == BottomSheetBehavior.STATE_EXPANDED) {
                 binding.overlayLayout.setAlpha(0);
                 setOverlayElementsClickable(false);
@@ -2545,8 +2546,8 @@ public final class VideoDetailFragment
 
                         bottomSheetBehavior.setPeekHeight(peekHeight);
 
-                        // Re-enable clicks and keep the mini-player container fully opaque
-                        binding.overlayLayout.setAlpha(MAX_OVERLAY_ALPHA);
+                        // Show every mini-player control and keep the container fully opaque
+                        setOverlayContentVisible();
                         setOverlayElementsClickable(true);
                         if (isPlayerAvailable()) {
                             player.UIs().get(MainPlayerUi.class)
@@ -2640,6 +2641,29 @@ public final class VideoDetailFragment
         binding.overlayPlayQueueButton.setClickable(enable);
         binding.overlayPlayPauseButton.setClickable(enable);
         binding.overlayCloseButton.setClickable(enable);
+    }
+
+    /** Ensures the whole mini-player row is visible and opaque when the sheet is collapsed. */
+    private void setOverlayContentVisible() {
+        final View[] overlayViews = {
+                binding.overlayThumbnail,
+                binding.overlayMetadataLayout,
+                binding.overlayTitleTextView,
+                binding.overlayChannelTextView,
+                binding.overlayButtonsLayout,
+                binding.overlayPlayQueueButton,
+                binding.overlayPlayPauseButton,
+                binding.overlayCloseButton
+        };
+        for (final View view : overlayViews) {
+            view.setVisibility(View.VISIBLE);
+            view.setAlpha(1.0f);
+        }
+        binding.overlayLayout.setVisibility(View.VISIBLE);
+        if (bottomSheetBehavior != null
+                && bottomSheetBehavior.getState() == BottomSheetBehavior.STATE_COLLAPSED) {
+            binding.overlayLayout.setAlpha(MAX_OVERLAY_ALPHA);
+        }
     }
 
     // helpers to check the state of player and playerService

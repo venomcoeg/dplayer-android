@@ -88,6 +88,7 @@ import org.schabi.newpipe.player.Player;
 import org.schabi.newpipe.player.event.OnKeyDownListener;
 import org.schabi.newpipe.player.helper.PlayerHelper;
 import org.schabi.newpipe.player.helper.PlayerHolder;
+import org.schabi.newpipe.player.PlayerType;
 import org.schabi.newpipe.player.notification.NotificationConstants;
 import org.schabi.newpipe.player.playqueue.PlayQueue;
 import org.schabi.newpipe.settings.UpdateSettingsFragment;
@@ -772,6 +773,29 @@ public class MainActivity extends AppCompatActivity {
         syncPictureInPictureUi();
     }
 
+    /** Checks both the detail fragment player and the service holder for active video playback. */
+    private boolean shouldEnterPipOnBackFromMiniPlayer() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || isInPictureInPictureMode()
+                || exitingFromPip) {
+            return false;
+        }
+        if (PlayerHelper.getMinimizeOnExitAction(this)
+                != PlayerHelper.MinimizeMode.MINIMIZE_ON_EXIT_MODE_POPUP) {
+            return false;
+        }
+        final PlayerHolder holder = PlayerHolder.getInstance();
+        if (!holder.isPlaying() || holder.getType() != PlayerType.MAIN) {
+            return false;
+        }
+        final Fragment fragmentPlayer = getSupportFragmentManager()
+                .findFragmentById(R.id.fragment_player_holder);
+        if (fragmentPlayer instanceof VideoDetailFragment) {
+            final Player player = ((VideoDetailFragment) fragmentPlayer).getPlayer();
+            return player == null || (player.isPlaying() && player.videoPlayerSelected());
+        }
+        return true;
+    }
+
     @Override
     public void onBackPressed() {
         if (DEBUG) {
@@ -790,20 +814,17 @@ public class MainActivity extends AppCompatActivity {
         // handled by it
         if (bottomSheetHiddenOrCollapsed()) {
             // dPlayer: Back from the main menu while the mini-player is actively playing a video
-            // enters native PiP instead of exiting the app (only when Popup/PiP is the default).
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPictureInPictureMode()
-                    && PlayerHelper.getMinimizeOnExitAction(this)
-                            == PlayerHelper.MinimizeMode.MINIMIZE_ON_EXIT_MODE_POPUP) {
+            // enters native PiP instead of popping the back stack (only when Popup/PiP is default).
+            if (shouldEnterPipOnBackFromMiniPlayer()) {
                 final Fragment fragmentPlayer = getSupportFragmentManager()
                         .findFragmentById(R.id.fragment_player_holder);
-                if (fragmentPlayer instanceof VideoDetailFragment) {
-                    final Player player = ((VideoDetailFragment) fragmentPlayer).getPlayer();
-                    if (player != null && player.isPlaying() && player.videoPlayerSelected()) {
-                        Log.d(TAG, "onBackPressed: entering native PiP from main menu");
-                        if (enterNativePiP(player.getVideoAspectRatio())) {
-                            return;
-                        }
-                    }
+                final Player activePlayer = fragmentPlayer instanceof VideoDetailFragment
+                        ? ((VideoDetailFragment) fragmentPlayer).getPlayer() : null;
+                final Rational ratio = activePlayer != null
+                        ? activePlayer.getVideoAspectRatio() : new Rational(16, 9);
+                Log.d(TAG, "onBackPressed: entering native PiP from collapsed mini-player");
+                if (enterNativePiP(ratio)) {
+                    return;
                 }
             }
 

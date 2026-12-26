@@ -681,20 +681,21 @@
         android:layout_height="match_parent"
         android:background="@color/dplayer_background_color">
 
+        <!-- Background card must have no elevation: elevation would draw it above its siblings -->
         <View
             android:layout_width="match_parent"
             android:layout_height="@dimen/mini_player_height"
             android:layout_margin="@dimen/margin_small"
-            android:background="@drawable/dplayer_mini_player_background"
-            android:elevation="4dp" />
+            android:background="@drawable/dplayer_mini_player_background" />
 
         <ImageButton
             android:id="@+id/overlay_thumbnail"
             android:layout_width="68dp"
             android:layout_height="52dp"
             android:layout_alignParentStart="true"
-            android:layout_centerVertical="true"
+            android:layout_alignParentTop="true"
             android:layout_marginStart="@dimen/margin_small"
+            android:layout_marginTop="12dp"
             android:background="@drawable/dplayer_thumbnail_outline"
             android:gravity="center_vertical"
             android:padding="4dp"
@@ -707,7 +708,7 @@
             android:id="@+id/overlay_metadata_layout"
             android:layout_width="match_parent"
             android:layout_height="52dp"
-            android:layout_marginTop="@dimen/margin_small"
+            android:layout_marginTop="12dp"
             android:layout_toStartOf="@+id/overlay_buttons_layout"
             android:layout_toEndOf="@+id/overlay_thumbnail"
             android:clickable="true"
@@ -751,7 +752,7 @@
             android:layout_width="wrap_content"
             android:layout_height="52dp"
             android:layout_alignParentEnd="true"
-            android:layout_marginTop="@dimen/margin_small"
+            android:layout_marginTop="12dp"
             android:gravity="center_vertical"
             android:theme="@style/ContrastTintTheme"
             tools:ignore="RtlHardcoded">
