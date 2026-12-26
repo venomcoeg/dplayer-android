@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -122,8 +122,11 @@ fun AboutPageContent(
             }
         }
 
-        // Links about NewPipe
-        items(items = links, key = { link -> link.url }) { link ->
+        // Links about dPlayer (unique key: URL alone can repeat after rebranding)
+        itemsIndexed(
+            items = links,
+            key = { index, link -> "${index}_${link.title}_${link.url}" }
+        ) { _, link ->
             LinkListItem(
                 link = link,
                 onAction = { onOpenUrl(link.url) }
@@ -150,7 +153,7 @@ private fun defaultLinks() = listOf(
         title = stringResource(Res.string.contribution_title),
         description = stringResource(Res.string.contribution_encouragement),
         action = stringResource(Res.string.view_on_github),
-        url = Constants.URL_GITHUB
+        url = Constants.URL_NEW_PIPE
     ),
     Link(
         title = stringResource(Res.string.donation_title),

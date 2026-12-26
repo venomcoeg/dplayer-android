@@ -8,8 +8,8 @@ package net.newpipe.app
 object Constants {
     const val URL_GITHUB = "https://github.com/venomcoeg/dplayer-android"
     const val URL_NEW_PIPE = "https://github.com/TeamNewPipe/NewPipe"
-    const val URL_DONATION = URL_GITHUB
-    const val URL_WEBSITE = URL_GITHUB
+    const val URL_DONATION = "https://newpipe.net/donate/"
+    const val URL_WEBSITE = "https://newpipe.net/"
     const val URL_PRIVACY = "https://newpipe.net/legal/privacy/"
     const val URL_FAQ = "https://github.com/venomcoeg/dplayer-android#readme"
 

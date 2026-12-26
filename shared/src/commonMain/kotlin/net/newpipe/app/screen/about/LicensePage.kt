@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -131,7 +131,10 @@ fun LicensePageContent(
         }
 
         // Third-party libraries and licenses
-        items(items = libraries, key = { library -> library.id }) { library ->
+        itemsIndexed(
+            items = libraries,
+            key = { index, library -> "${index}_${library.id}" }
+        ) { _, library ->
             LibraryListItem(
                 library = library,
                 onClick = {
