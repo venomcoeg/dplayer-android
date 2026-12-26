@@ -236,7 +236,8 @@ public final class VideoDetailFragment
     private PlayerService playerService;
     private Player player;
     private final PlayerHolder playerHolder = PlayerHolder.getInstance();
-    private final Map<View, ViewGroup.LayoutParams> originalPipLayoutParams = new HashMap<>();
+    private final Map<View, Integer> originalPipHeights = new HashMap<>();
+    private final Map<View, Integer> originalPipVisibilities = new HashMap<>();
 
     /*//////////////////////////////////////////////////////////////////////////
     // Service management
@@ -374,6 +375,11 @@ public final class VideoDetailFragment
         }
 
         activity.sendBroadcast(new Intent(ACTION_VIDEO_FRAGMENT_RESUMED));
+
+        // Always restore the detail UI when resuming outside native PiP.
+        if (!isNativePipActive()) {
+            setPictureInPictureUi(false);
+        }
 
         updateOverlayPlayQueueButtonVisibility();
 
@@ -767,9 +773,14 @@ public final class VideoDetailFragment
         return player;
     }
 
+    private boolean isNativePipActive() {
+        return activity instanceof MainActivity
+                && ((MainActivity) activity).isNativePipRequested();
+    }
+
     /**
      * Shows only the video surface while in Android's native Picture-in-Picture window,
-     * and restores the normal detail UI when leaving it.
+     * and restores the exact original visibility and layout heights when leaving it.
      */
     public void setPictureInPictureUi(final boolean inPictureInPictureMode) {
         if (binding == null) {
@@ -784,28 +795,52 @@ public final class VideoDetailFragment
         final View thumbnailRoot = binding.detailThumbnailRootLayout;
         final ViewParent parent = thumbnailRoot.getParent();
         if (inPictureInPictureMode) {
-            savePipLayoutParams(binding.appBarLayout);
-            savePipLayoutParams(thumbnailRoot);
+            // Save primitive heights/visibilities (never live LayoutParams references:
+            // mutating them would corrupt the saved originals and stick in fullscreen).
+            savePipState(binding.appBarLayout);
+            savePipState(thumbnailRoot);
             if (parent instanceof View) {
-                savePipLayoutParams((View) parent);
+                savePipState((View) parent);
             }
+            savePipVisibility(binding.detailThumbnailPlayButton);
+            savePipVisibility(binding.detailDurationView);
+            savePipVisibility(binding.detailPositionView);
+            savePipVisibility(binding.touchAppendDetail);
+
             setHeightMatchParent(binding.appBarLayout);
             setHeightMatchParent(thumbnailRoot);
             if (parent instanceof View) {
                 setHeightMatchParent((View) parent);
             }
-        } else {
-            for (final Map.Entry<View, ViewGroup.LayoutParams> entry
-                    : originalPipLayoutParams.entrySet()) {
-                entry.getKey().setLayoutParams(entry.getValue());
+            binding.detailThumbnailPlayButton.setVisibility(View.GONE);
+            binding.detailDurationView.setVisibility(View.GONE);
+            binding.detailPositionView.setVisibility(View.GONE);
+            binding.touchAppendDetail.setVisibility(View.GONE);
+            if (player != null) {
+                player.UIs().get(MainPlayerUi.class)
+                        .ifPresent(ui -> ui.hideControls(0, 0));
             }
-            originalPipLayoutParams.clear();
+        } else {
+            for (final Map.Entry<View, Integer> entry : originalPipHeights.entrySet()) {
+                restoreHeight(entry.getKey(), entry.getValue());
+            }
+            for (final Map.Entry<View, Integer> entry : originalPipVisibilities.entrySet()) {
+                entry.getKey().setVisibility(entry.getValue());
+            }
+            originalPipHeights.clear();
+            originalPipVisibilities.clear();
         }
     }
 
-    private void savePipLayoutParams(@NonNull final View view) {
-        if (!originalPipLayoutParams.containsKey(view) && view.getLayoutParams() != null) {
-            originalPipLayoutParams.put(view, view.getLayoutParams());
+    private void savePipState(@NonNull final View view) {
+        if (!originalPipHeights.containsKey(view) && view.getLayoutParams() != null) {
+            originalPipHeights.put(view, view.getLayoutParams().height);
+        }
+    }
+
+    private void savePipVisibility(@NonNull final View view) {
+        if (!originalPipVisibilities.containsKey(view)) {
+            originalPipVisibilities.put(view, view.getVisibility());
         }
     }
 
@@ -813,6 +848,14 @@ public final class VideoDetailFragment
         final ViewGroup.LayoutParams params = view.getLayoutParams();
         if (params != null) {
             params.height = ViewGroup.LayoutParams.MATCH_PARENT;
+            view.setLayoutParams(params);
+        }
+    }
+
+    private void restoreHeight(@NonNull final View view, final int height) {
+        final ViewGroup.LayoutParams params = view.getLayoutParams();
+        if (params != null) {
+            params.height = height;
             view.setLayoutParams(params);
         }
     }
@@ -1189,6 +1232,10 @@ public final class VideoDetailFragment
      *                                       in landscape and screen orientation is locked
      */
     public void openVideoPlayer(final boolean directlyFullscreenIfApplicable) {
+        // Starting/restarting playback outside PiP must never keep the PiP fullscreen layout.
+        if (!isNativePipActive()) {
+            setPictureInPictureUi(false);
+        }
         if (directlyFullscreenIfApplicable
                 && !DeviceUtils.isLandscape(requireContext())
                 && PlayerHelper.globalScreenOrientationLocked(requireContext())) {

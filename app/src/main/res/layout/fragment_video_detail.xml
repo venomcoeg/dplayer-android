@@ -233,7 +233,8 @@
                     <RelativeLayout
                         android:id="@+id/detail_root"
                         android:layout_width="match_parent"
-                        android:layout_height="55dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="64dp"
                         android:layout_marginLeft="12dp"
                         android:layout_marginTop="6dp"
                         android:layout_marginRight="12dp"
@@ -302,6 +303,7 @@
                                     android:id="@+id/detail_uploader_text_view"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
+                                    android:paddingVertical="2dp"
                                     android:ellipsize="marquee"
                                     android:fadingEdge="horizontal"
                                     android:marqueeRepeatLimit="marquee_forever"
@@ -414,7 +416,8 @@
                         <org.schabi.newpipe.views.NewPipeTextView
                             android:id="@+id/detail_controls_playlist_append"
                             android:layout_width="@dimen/detail_control_width"
-                            android:layout_height="@dimen/detail_control_height"
+                            android:layout_height="wrap_content"
+                            android:minHeight="@dimen/detail_control_height"
                             android:layout_gravity="center_vertical"
                             android:layout_marginHorizontal="2dp"
                             android:textColor="@color/dplayer_text_primary_color"
@@ -426,14 +429,16 @@
                             android:drawableTop="@drawable/ic_playlist_add"
                             android:focusable="true"
                             android:gravity="center"
-                            android:paddingVertical="8dp"
+                            android:paddingVertical="10dp"
+                            android:includeFontPadding="false"
                             android:text="@string/controls_add_to_playlist_title"
                             android:textSize="@dimen/detail_control_text_size" />
 
                         <org.schabi.newpipe.views.NewPipeTextView
                             android:id="@+id/detail_controls_background"
                             android:layout_width="@dimen/detail_control_width"
-                            android:layout_height="@dimen/detail_control_height"
+                            android:layout_height="wrap_content"
+                            android:minHeight="@dimen/detail_control_height"
                             android:layout_gravity="center_vertical"
                             android:layout_marginHorizontal="2dp"
                             android:textColor="@color/dplayer_text_primary_color"
@@ -445,14 +450,16 @@
                             android:drawableTop="@drawable/ic_headset"
                             android:focusable="true"
                             android:gravity="center"
-                            android:paddingVertical="8dp"
+                            android:paddingVertical="10dp"
+                            android:includeFontPadding="false"
                             android:text="@string/controls_background_title"
                             android:textSize="@dimen/detail_control_text_size" />
 
                         <org.schabi.newpipe.views.NewPipeTextView
                             android:id="@+id/detail_controls_popup"
                             android:layout_width="@dimen/detail_control_width"
-                            android:layout_height="@dimen/detail_control_height"
+                            android:layout_height="wrap_content"
+                            android:minHeight="@dimen/detail_control_height"
                             android:layout_gravity="center_vertical"
                             android:layout_marginHorizontal="2dp"
                             android:textColor="@color/dplayer_text_primary_color"
@@ -464,14 +471,16 @@
                             android:drawableTop="@drawable/ic_picture_in_picture"
                             android:focusable="true"
                             android:gravity="center"
-                            android:paddingVertical="8dp"
+                            android:paddingVertical="10dp"
+                            android:includeFontPadding="false"
                             android:text="@string/controls_popup_title"
                             android:textSize="@dimen/detail_control_text_size" />
 
                         <org.schabi.newpipe.views.NewPipeTextView
                             android:id="@+id/detail_controls_download"
                             android:layout_width="@dimen/detail_control_width"
-                            android:layout_height="@dimen/detail_control_height"
+                            android:layout_height="wrap_content"
+                            android:minHeight="@dimen/detail_control_height"
                             android:layout_gravity="center_vertical"
                             android:layout_marginHorizontal="2dp"
                             android:textColor="@color/dplayer_text_primary_color"
@@ -483,7 +492,8 @@
                             android:drawableTop="@drawable/ic_file_download"
                             android:focusable="true"
                             android:gravity="center"
-                            android:paddingVertical="8dp"
+                            android:paddingVertical="10dp"
+                            android:includeFontPadding="false"
                             android:text="@string/download"
                             android:textSize="@dimen/detail_control_text_size" />
 
@@ -503,7 +513,8 @@
                         <org.schabi.newpipe.views.NewPipeTextView
                             android:id="@+id/detail_controls_share"
                             android:layout_width="@dimen/detail_control_width"
-                            android:layout_height="@dimen/detail_control_height"
+                            android:layout_height="wrap_content"
+                            android:minHeight="@dimen/detail_control_height"
                             android:layout_gravity="center_vertical"
                             android:layout_marginHorizontal="2dp"
                             android:textColor="@color/dplayer_text_primary_color"
@@ -515,14 +526,16 @@
                             android:drawableTop="@drawable/ic_share"
                             android:focusable="true"
                             android:gravity="center"
-                            android:paddingVertical="8dp"
+                            android:paddingVertical="10dp"
+                            android:includeFontPadding="false"
                             android:text="@string/share"
                             android:textSize="@dimen/detail_control_text_size" />
 
                         <org.schabi.newpipe.views.NewPipeTextView
                             android:id="@+id/detail_controls_open_in_browser"
                             android:layout_width="@dimen/detail_control_width"
-                            android:layout_height="@dimen/detail_control_height"
+                            android:layout_height="wrap_content"
+                            android:minHeight="@dimen/detail_control_height"
                             android:layout_gravity="center_vertical"
                             android:layout_marginHorizontal="2dp"
                             android:textColor="@color/dplayer_text_primary_color"
@@ -534,14 +547,16 @@
                             android:drawableTop="@drawable/ic_language"
                             android:focusable="true"
                             android:gravity="center"
-                            android:paddingVertical="8dp"
+                            android:paddingVertical="10dp"
+                            android:includeFontPadding="false"
                             android:text="@string/open_in_browser"
                             android:textSize="@dimen/detail_control_text_size" />
 
                         <org.schabi.newpipe.views.NewPipeTextView
                             android:id="@+id/detail_controls_play_with_kodi"
                             android:layout_width="@dimen/detail_control_width"
-                            android:layout_height="@dimen/detail_control_height"
+                            android:layout_height="wrap_content"
+                            android:minHeight="@dimen/detail_control_height"
                             android:layout_gravity="center_vertical"
                             android:layout_marginHorizontal="2dp"
                             android:textColor="@color/dplayer_text_primary_color"
@@ -553,14 +568,16 @@
                             android:drawableTop="@drawable/ic_cast"
                             android:focusable="true"
                             android:gravity="center"
-                            android:paddingVertical="8dp"
+                            android:paddingVertical="10dp"
+                            android:includeFontPadding="false"
                             android:text="@string/play_with_kodi_title"
                             android:textSize="@dimen/detail_control_text_size" />
 
                         <org.schabi.newpipe.views.NewPipeTextView
                             android:id="@+id/detail_controls_crash_the_player"
                             android:layout_width="@dimen/detail_control_width"
-                            android:layout_height="@dimen/detail_control_height"
+                            android:layout_height="wrap_content"
+                            android:minHeight="@dimen/detail_control_height"
                             android:layout_gravity="center_vertical"
                             android:layout_marginHorizontal="2dp"
                             android:textColor="@color/dplayer_text_primary_color"
@@ -572,7 +589,8 @@
                             android:drawableTop="@drawable/ic_bug_report"
                             android:focusable="true"
                             android:gravity="center"
-                            android:paddingVertical="8dp"
+                            android:paddingVertical="10dp"
+                            android:includeFontPadding="false"
                             android:text="@string/crash_the_player"
                             android:textSize="@dimen/detail_control_text_size" />
 

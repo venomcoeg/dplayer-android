@@ -21,7 +21,9 @@
 package org.schabi.newpipe;
 
 import android.app.AlertDialog;
+import android.app.PendingIntent;
 import android.app.PictureInPictureParams;
+import android.app.RemoteAction;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -29,6 +31,7 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -49,6 +52,7 @@ import android.widget.Spinner;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.RequiresApi;
 import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.ActionBarDrawerToggle;
 import androidx.appcompat.app.AppCompatActivity;
@@ -84,6 +88,7 @@ import org.schabi.newpipe.player.Player;
 import org.schabi.newpipe.player.event.OnKeyDownListener;
 import org.schabi.newpipe.player.helper.PlayerHelper;
 import org.schabi.newpipe.player.helper.PlayerHolder;
+import org.schabi.newpipe.player.notification.NotificationConstants;
 import org.schabi.newpipe.player.playqueue.PlayQueue;
 import org.schabi.newpipe.settings.UpdateSettingsFragment;
 import org.schabi.newpipe.settings.migration.MigrationManager;
@@ -103,6 +108,7 @@ import org.schabi.newpipe.util.external_communication.ShareUtils;
 import org.schabi.newpipe.views.FocusOverlayView;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 
@@ -602,19 +608,71 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
+     * Aligns Activity chrome and the video detail UI with the real PiP state.
+     * Always forces setPictureInPictureUi(false) when not in PiP so the fullscreen-black
+     * PiP layout can never remain stuck after leaving PiP or starting a new video.
+     */
+    public void syncPictureInPictureUi() {
+        if (mainBinding == null) {
+            return;
+        }
+        final boolean actuallyInPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && isInPictureInPictureMode();
+        nativePipRequested = actuallyInPip;
+        final int chromeVisibility = actuallyInPip ? View.GONE : View.VISIBLE;
+        mainBinding.toolbarLayout.getRoot().setVisibility(chromeVisibility);
+        mainBinding.fragmentHolder.setVisibility(chromeVisibility);
+
+        final Fragment fragment = getSupportFragmentManager()
+                .findFragmentById(R.id.fragment_player_holder);
+        if (fragment instanceof VideoDetailFragment) {
+            ((VideoDetailFragment) fragment).setPictureInPictureUi(actuallyInPip);
+        }
+    }
+
+    /** Builds visible Play/Pause and Next controls inside the native PiP window. */
+    @RequiresApi(Build.VERSION_CODES.O)
+    private List<RemoteAction> buildPipActions(final boolean playing) {
+        final PendingIntent playPauseIntent = PendingIntent.getBroadcast(this, 1001,
+                new Intent(NotificationConstants.ACTION_PLAY_PAUSE).setPackage(getPackageName()),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        final PendingIntent nextIntent = PendingIntent.getBroadcast(this, 1002,
+                new Intent(NotificationConstants.ACTION_PLAY_NEXT).setPackage(getPackageName()),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        final int playPauseIcon = playing ? R.drawable.ic_pause : R.drawable.ic_play_arrow;
+        final String playPauseLabel = getString(playing ? R.string.pause : R.string.play);
+        return Arrays.asList(
+                new RemoteAction(Icon.createWithResource(this, playPauseIcon),
+                        playPauseLabel, playPauseLabel, playPauseIntent),
+                new RemoteAction(Icon.createWithResource(this, R.drawable.ic_next),
+                        getString(R.string.next_stream), getString(R.string.next_stream),
+                        nextIntent)
+        );
+    }
+
+    /**
      * Enters Android's native Picture-in-Picture window for the currently playing video.
      * Does not require SYSTEM_ALERT_WINDOW / overlay permission.
      */
     public boolean enterNativePiP(@Nullable final Rational aspectRatio) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || mainBinding == null) {
             Log.w(TAG, "enterNativePiP: requires Android 8.0 (API 26)");
             return false;
         }
         if (isInPictureInPictureMode()) {
+            nativePipRequested = true;
             return true;
         }
         if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
             Log.w(TAG, "enterNativePiP: device does not support native PiP");
+            return false;
+        }
+        final Fragment fragment = getSupportFragmentManager()
+                .findFragmentById(R.id.fragment_player_holder);
+        final Player activePlayer = fragment instanceof VideoDetailFragment
+                ? ((VideoDetailFragment) fragment).getPlayer() : null;
+        if (activePlayer == null || !activePlayer.isPlaying()) {
+            Log.w(TAG, "enterNativePiP: skipped, no video is actively playing");
             return false;
         }
         try {
@@ -622,25 +680,35 @@ public class MainActivity extends AppCompatActivity {
             if (aspectRatio != null) {
                 builder.setAspectRatio(aspectRatio);
             }
+            builder.setActions(buildPipActions(activePlayer.isPlaying()));
             final boolean entered = enterPictureInPictureMode(builder.build());
             Log.d(TAG, "enterNativePiP: entered=" + entered + ", aspectRatio=" + aspectRatio);
+            nativePipRequested = entered;
             if (entered) {
-                nativePipRequested = true;
                 BottomSheetBehavior.from(mainBinding.fragmentPlayerHolder)
                         .setState(BottomSheetBehavior.STATE_EXPANDED);
             }
             return entered;
         } catch (final Exception e) {
             Log.e(TAG, "enterNativePiP: failed to enter native PiP", e);
+            nativePipRequested = false;
             return false;
         }
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        nativePipRequested = false;
+        syncPictureInPictureUi();
+    }
+
+    @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        // dPlayer: Home / app switch enters native PiP when the minimize setting is Popup/PiP.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+        // dPlayer: Home / app switch enters native PiP only when actually leaving the app
+        // and a video is actively playing with the Popup/PiP minimize setting.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPictureInPictureMode()
                 && PlayerHelper.getMinimizeOnExitAction(this)
                         == PlayerHelper.MinimizeMode.MINIMIZE_ON_EXIT_MODE_POPUP) {
             final Fragment fragment = getSupportFragmentManager()
@@ -659,19 +727,8 @@ public class MainActivity extends AppCompatActivity {
     public void onPictureInPictureModeChanged(final boolean isInPictureInPictureMode,
                                               @NonNull final Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
-        nativePipRequested = isInPictureInPictureMode;
         Log.d(TAG, "onPictureInPictureModeChanged: " + isInPictureInPictureMode);
-
-        if (mainBinding != null) {
-            final int chromeVisibility = isInPictureInPictureMode ? View.GONE : View.VISIBLE;
-            mainBinding.toolbarLayout.getRoot().setVisibility(chromeVisibility);
-            mainBinding.fragmentHolder.setVisibility(chromeVisibility);
-        }
-        final Fragment fragment = getSupportFragmentManager()
-                .findFragmentById(R.id.fragment_player_holder);
-        if (fragment instanceof VideoDetailFragment) {
-            ((VideoDetailFragment) fragment).setPictureInPictureUi(isInPictureInPictureMode);
-        }
+        syncPictureInPictureUi();
     }
 
     @Override
