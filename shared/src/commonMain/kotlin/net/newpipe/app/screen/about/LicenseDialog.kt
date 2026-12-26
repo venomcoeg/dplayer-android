@@ -7,7 +7,7 @@ package net.newpipe.app.screen.about
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -65,7 +65,10 @@ fun LicenseDialog(
                     .fillMaxWidth()
                     .testTag(TEST_TAG_LICENSE_TEXT)
             ) {
-                items(items = licenseContent) { line ->
+                itemsIndexed(
+                    items = licenseContent,
+                    key = { index, line -> "${index}_${line}" }
+                ) { _, line ->
                     Text(text = line)
                 }
             }
@@ -73,7 +76,7 @@ fun LicenseDialog(
         onDismissRequest = onDismiss,
         dismissButton = {
             TextButton(
-                onClick = { onOpenWebsite(license.website!!) },
+                onClick = { license.website?.let(onOpenWebsite) },
                 enabled = !license.website.isNullOrBlank()
             ) {
                 Text(text = stringResource(Res.string.website_title))

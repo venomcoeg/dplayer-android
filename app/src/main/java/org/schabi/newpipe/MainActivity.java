@@ -539,6 +539,9 @@ public class MainActivity extends AppCompatActivity {
         if (broadcastReceiver != null) {
             unregisterReceiver(broadcastReceiver);
         }
+        if (mainBinding != null && clearExitingFromPipRunnable != null) {
+            mainBinding.getRoot().removeCallbacks(clearExitingFromPipRunnable);
+        }
     }
 
     @Override

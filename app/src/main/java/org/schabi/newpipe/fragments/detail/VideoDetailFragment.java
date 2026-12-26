@@ -405,7 +405,7 @@ public final class VideoDetailFragment
     public void onStop() {
         super.onStop();
 
-        if (!activity.isChangingConfigurations()) {
+        if (activity != null && !activity.isChangingConfigurations()) {
             activity.sendBroadcast(new Intent(ACTION_VIDEO_FRAGMENT_STOPPED));
         }
     }
@@ -2439,7 +2439,9 @@ public final class VideoDetailFragment
         final WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(binding.getRoot());
         final int navBarBottom = insets != null
                 ? insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom : 0;
-        return getResources().getDimensionPixelSize(R.dimen.mini_player_height) + navBarBottom;
+        return getResources().getDimensionPixelSize(R.dimen.mini_player_height)
+                + getResources().getDimensionPixelSize(R.dimen.margin_small) * 2
+                + navBarBottom;
     }
 
     private void manageSpaceAtTheBottom(final boolean showMore) {

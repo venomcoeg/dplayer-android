@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -71,7 +71,10 @@ fun MultiSelectListPreference(
             title = { Text(text = title) },
             text = {
                 LazyColumn {
-                    items(items = entries, key = { entry -> entry.value }) { entry ->
+                    itemsIndexed(
+                        items = entries,
+                        key = { index, entry -> "${index}_${entry.value}" }
+                    ) { _, entry ->
                         val checked = entry.value in pendingValues
                         Row(
                             modifier = Modifier
