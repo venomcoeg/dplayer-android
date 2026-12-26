@@ -27,9 +27,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.painter.ColorPainter
-import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.tooling.preview.PreviewWrapper
@@ -93,15 +90,12 @@ fun AboutPageContent(
                     .fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                val logoPainter: Painter = runCatching {
-                    painterResource(Res.drawable.ic_foreground)
-                }.getOrDefault(ColorPainter(Color.Transparent))
                 Image(
                     modifier = Modifier
                         .requiredSize(iconTVDPI)
                         .clip(CircleShape)
                         .background(color = logoBackground),
-                    painter = logoPainter,
+                    painter = painterResource(Res.drawable.ic_foreground),
                     contentDescription = BuildConfig.APP_NAME
                 )
                 Spacer(modifier = Modifier.height(spaceXSmall))
