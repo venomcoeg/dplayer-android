@@ -49,9 +49,11 @@ fun LicenseDialog(
 ) {
     var licenseContent by remember { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(key1 = Unit) {
-        licenseContent = Res.readBytes("files/LICENSES/${license.spdxID}.txt")
-            .decodeToString()
-            .lines()
+        licenseContent = runCatching {
+            Res.readBytes("files/LICENSES/${license.spdxID}.txt")
+                .decodeToString()
+                .lines()
+        }.getOrDefault(emptyList())
     }
 
     AlertDialog(

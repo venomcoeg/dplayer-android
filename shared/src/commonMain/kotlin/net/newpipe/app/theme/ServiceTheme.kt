@@ -23,9 +23,11 @@ val youTubeLightScheme = lightColorScheme(
     onPrimaryContainer = Color(0xFFFFFFFF)
 )
 
+// dPlayer Dark Smooth: service schemes keep the surface neutral with a soft accent
 val youTubeDarkScheme = darkColorScheme(
-    primaryContainer = Color(0xFF992722),
-    onPrimaryContainer = Color(0xFFFFFFFF)
+    primary = Color(0xFFFF4D4F),
+    primaryContainer = Color(0xFF1C1E24),
+    onPrimaryContainer = Color(0xFFF2F3F5)
 )
 
 val soundCloudLightScheme = lightColorScheme(
@@ -34,8 +36,9 @@ val soundCloudLightScheme = lightColorScheme(
 )
 
 val soundCloudDarkScheme = darkColorScheme(
-    primaryContainer = Color(0xFFA35300),
-    onPrimaryContainer = Color(0xFFFFFFFF)
+    primary = Color(0xFFFF9A62),
+    primaryContainer = Color(0xFF1C1E24),
+    onPrimaryContainer = Color(0xFFF2F3F5)
 )
 
 val mediaCCCLightScheme = lightColorScheme(
@@ -44,8 +47,9 @@ val mediaCCCLightScheme = lightColorScheme(
 )
 
 val mediaCCCDarkScheme = darkColorScheme(
-    primaryContainer = Color(0xFF878787),
-    onPrimaryContainer = Color(0xFFFFFFFF)
+    primary = Color(0xFFF2F3F5),
+    primaryContainer = Color(0xFF1C1E24),
+    onPrimaryContainer = Color(0xFFF2F3F5)
 )
 
 val peerTubeLightScheme = lightColorScheme(
@@ -54,8 +58,9 @@ val peerTubeLightScheme = lightColorScheme(
 )
 
 val peerTubeDarkScheme = darkColorScheme(
-    primaryContainer = Color(0xFFA34700),
-    onPrimaryContainer = Color(0xFFFFFFFF)
+    primary = Color(0xFFFF9A62),
+    primaryContainer = Color(0xFF1C1E24),
+    onPrimaryContainer = Color(0xFFF2F3F5)
 )
 
 val bandCampLightScheme = lightColorScheme(
@@ -64,8 +69,9 @@ val bandCampLightScheme = lightColorScheme(
 )
 
 val bandCampDarkScheme = darkColorScheme(
-    primaryContainer = Color(0xFF1383A1),
-    onPrimaryContainer = Color(0xFFFFFFFF)
+    primary = Color(0xFF63C7E8),
+    primaryContainer = Color(0xFF1C1E24),
+    onPrimaryContainer = Color(0xFFF2F3F5)
 )
 
 /**
@@ -125,7 +131,7 @@ fun currentService(settings: Settings = koinInject()): Service {
             KEY_STREAMING_SERVICE,
             Service.YOUTUBE.serviceName
         )
-    }!!
+    } ?: Service.YOUTUBE
 }
 
 /**

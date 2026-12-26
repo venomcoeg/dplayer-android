@@ -254,6 +254,23 @@ public final class SettingMigrations {
         }
     };
 
+    private static final Migration MIGRATION_10_11 = new Migration(10, 11) {
+        @Override
+        protected void migrate(@NonNull final Context context) {
+            // dPlayer: Home now opens Popup Player (PiP) by default. Upgrade existing installs
+            // that are still on the inherited "background" default, without overriding an
+            // explicit "none" or "popup" choice.
+            final String minimizeOnExitKey = context.getString(R.string.minimize_on_exit_key);
+            final String currentValue = sp.getString(minimizeOnExitKey, "");
+            if (currentValue.equals(context.getString(R.string.minimize_on_exit_background_key))) {
+                sp.edit()
+                        .putString(minimizeOnExitKey,
+                                context.getString(R.string.minimize_on_exit_popup_key))
+                        .apply();
+            }
+        }
+    };
+
     /**
      * List of all implemented migrations.
      * <p>
@@ -270,13 +287,14 @@ public final class SettingMigrations {
             MIGRATION_6_7,
             MIGRATION_7_8,
             MIGRATION_8_9,
-            MIGRATION_9_10
+            MIGRATION_9_10,
+            MIGRATION_10_11
     };
 
     /**
      * Version number for preferences. Must be incremented every time a migration is necessary.
      */
-    private static final int VERSION = 10;
+    private static final int VERSION = 11;
 
 
     static void runMigrationsIfNeeded(@NonNull final Context context) {

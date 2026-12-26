@@ -10,6 +10,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
+import android.provider.Settings;
 import android.util.Log;
 import android.widget.Toast;
 
@@ -144,7 +145,9 @@ public final class NavigationHelper {
     public static void playOnPopupPlayer(final Context context,
                                          final PlayQueue queue,
                                          final boolean resumePlayback) {
-        if (!PermissionHelper.isPopupEnabledElseAsk(context)) {
+        if (!Settings.canDrawOverlays(context)) {
+            Log.w(TAG, "playOnPopupPlayer: skipped, Settings.canDrawOverlays() is false");
+            PermissionHelper.isPopupEnabledElseAsk(context);
             return;
         }
 
@@ -154,7 +157,13 @@ public final class NavigationHelper {
                 PlayerIntentType.AllOthers)
                 .putExtra(Player.PLAYER_TYPE, PlayerType.POPUP)
                 .putExtra(Player.RESUME_PLAYBACK, resumePlayback);
-        ContextCompat.startForegroundService(context, intent);
+        try {
+            ContextCompat.startForegroundService(context, intent);
+            Log.d(TAG, "playOnPopupPlayer: started PlayerService with PlayerType.POPUP");
+        } catch (final IllegalStateException e) {
+            // Android 12+ ForegroundServiceStartNotAllowedException when started from background
+            Log.e(TAG, "playOnPopupPlayer: failed to start popup PlayerService", e);
+        }
     }
 
     public static void playOnBackgroundPlayer(final Context context,

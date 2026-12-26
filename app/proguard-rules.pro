@@ -57,3 +57,17 @@
 
 # See https://github.com/TeamNewPipe/NewPipe/issues/13508
 -keep class org.ocpsoft.prettytime.i18n.Resources* { *; }
+
+## dPlayer / NewPipe Compose UI (About screen): keep Koin-generated DI, navigation,
+## kotlinx.serialization serializers and generated Compose resources in release builds
+-keepattributes *Annotation*, InnerClasses, Signature
+-keep class net.newpipe.app.** { *; }
+-keep class net.newpipe.Constants { *; }
+-keep class newpipe.shared.generated.resources.** { *; }
+-keepclasseswithmembers class net.newpipe.app.**$$serializer { *; }
+-keepclassmembers class net.newpipe.app.** {
+    *** Companion;
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep class org.koin.core.annotation.** { *; }
+-keep class androidx.navigation3.** { *; }

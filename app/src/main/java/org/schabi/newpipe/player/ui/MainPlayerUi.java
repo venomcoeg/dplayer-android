@@ -402,7 +402,15 @@ public final class MainPlayerUi extends VideoPlayerUi implements View.OnLayoutCh
                 case MINIMIZE_ON_EXIT_MODE_POPUP:
                     getParentActivity().ifPresent(activity -> {
                         player.setRecovery();
-                        NavigationHelper.playOnPopupPlayer(activity, player.getPlayQueue(), true);
+                        if (Settings.canDrawOverlays(activity)) {
+                            Log.d(TAG, "onFragmentStopped: switching to POPUP player on Home/exit");
+                            NavigationHelper.playOnPopupPlayer(
+                                    activity, player.getPlayQueue(), true);
+                        } else {
+                            Log.w(TAG, "onFragmentStopped: popup blocked, "
+                                    + "overlay permission missing; falling back to background");
+                            player.useVideoAndSubtitles(false);
+                        }
                     });
                     break;
                 case MINIMIZE_ON_EXIT_MODE_NONE: default:

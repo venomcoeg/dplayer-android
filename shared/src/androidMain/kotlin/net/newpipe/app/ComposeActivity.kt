@@ -22,15 +22,18 @@ import net.newpipe.app.theme.currentService
  */
 class ComposeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        val startDestination = runCatching {
+            intent.getStringExtra(Constants.INTENT_SCREEN_KEY)
+                ?.let { Json.decodeFromString<Destination>(it) }
+        }.getOrNull() ?: Destination.About
 
         setContent {
             App(
                 // TODO: Change when everything is in compose and this is the primary activity
-                startDestination = Json.decodeFromString<Destination>(
-                    intent.getStringExtra(Constants.INTENT_SCREEN_KEY)!!
-                ),
+                startDestination = startDestination,
                 onCloseRequest = ::finish
             ) {
                 val view = LocalView.current

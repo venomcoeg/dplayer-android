@@ -707,14 +707,26 @@ public final class VideoDetailFragment
             Log.d(TAG, "onBackPressed() called");
         }
 
-        // If we are in fullscreen mode just exit from it via first back press
+        // If we are in fullscreen mode just exit from it via first back press, keeping playback
+        // running so the next back press can move the video directly to Popup Player (PiP).
         if (isFullscreen()) {
-            if (!DeviceUtils.isTablet(activity)) {
-                player.pause();
-            }
             restoreDefaultOrientation();
             setAutoPlay(false);
             return true;
+        }
+
+        // dPlayer: back while playing in normal/portrait mode switches straight to Popup Player
+        // (PiP) instead of closing or minimizing the player.
+        if (isPlayerAvailable() && player.isPlaying() && activity != null) {
+            if (Settings.canDrawOverlays(activity)) {
+                Log.d(TAG, "onBackPressed: switching to POPUP player (PiP)");
+                player.setRecovery();
+                NavigationHelper.playOnPopupPlayer(activity, player.getPlayQueue(), true);
+                return true;
+            } else {
+                Log.w(TAG, "onBackPressed: popup blocked, overlay permission not granted");
+                PermissionHelper.isPopupEnabledElseAsk(activity);
+            }
         }
 
         // If we have something in history of played items we replay it here
