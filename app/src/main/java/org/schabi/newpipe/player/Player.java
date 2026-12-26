@@ -57,6 +57,7 @@ import android.graphics.Bitmap;
 import android.media.AudioManager;
 import android.support.v4.media.session.MediaSessionCompat;
 import android.util.Log;
+import android.util.Rational;
 import android.view.LayoutInflater;
 
 import androidx.annotation.NonNull;
@@ -2340,6 +2341,28 @@ public final class Player implements PlaybackListener, Listener {
 
     public ExoPlayer getExoPlayer() {
         return simpleExoPlayer;
+    }
+
+    /**
+     * Returns the current video aspect ratio clamped to Android's native PiP limits
+     * (1:2.39 to 2.39:1), falling back to 16:9 when video dimensions are unknown.
+     */
+    @NonNull
+    public Rational getVideoAspectRatio() {
+        if (!exoPlayerIsNull()) {
+            final VideoSize size = simpleExoPlayer.getVideoSize();
+            if (size.width > 0 && size.height > 0) {
+                final float ratio = (float) size.width / size.height;
+                if (ratio < 1f / 2.39f) {
+                    return new Rational(100, 239);
+                } else if (ratio > 2.39f) {
+                    return new Rational(239, 100);
+                } else {
+                    return new Rational(size.width, size.height);
+                }
+            }
+        }
+        return new Rational(16, 9);
     }
 
     public boolean isStopped() {

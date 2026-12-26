@@ -21,17 +21,20 @@
 package org.schabi.newpipe;
 
 import android.app.AlertDialog;
+import android.app.PictureInPictureParams;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.util.Rational;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.Menu;
@@ -79,6 +82,7 @@ import org.schabi.newpipe.fragments.list.search.SearchFragment;
 import org.schabi.newpipe.local.feed.notifications.NotificationWorker;
 import org.schabi.newpipe.player.Player;
 import org.schabi.newpipe.player.event.OnKeyDownListener;
+import org.schabi.newpipe.player.helper.PlayerHelper;
 import org.schabi.newpipe.player.helper.PlayerHolder;
 import org.schabi.newpipe.player.playqueue.PlayQueue;
 import org.schabi.newpipe.settings.UpdateSettingsFragment;
@@ -115,6 +119,8 @@ public class MainActivity extends AppCompatActivity {
     private ActionBarDrawerToggle toggle;
 
     private boolean servicesShown = false;
+    /** True while native Android PiP is entered/requested, so minimize-on-exit is skipped. */
+    private boolean nativePipRequested = false;
 
     private BroadcastReceiver broadcastReceiver;
 
@@ -588,6 +594,84 @@ public class MainActivity extends AppCompatActivity {
                     || super.onKeyDown(keyCode, event);
         }
         return super.onKeyDown(keyCode, event);
+    }
+
+    public boolean isNativePipRequested() {
+        return nativePipRequested || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && isInPictureInPictureMode());
+    }
+
+    /**
+     * Enters Android's native Picture-in-Picture window for the currently playing video.
+     * Does not require SYSTEM_ALERT_WINDOW / overlay permission.
+     */
+    public boolean enterNativePiP(@Nullable final Rational aspectRatio) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            Log.w(TAG, "enterNativePiP: requires Android 8.0 (API 26)");
+            return false;
+        }
+        if (isInPictureInPictureMode()) {
+            return true;
+        }
+        if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            Log.w(TAG, "enterNativePiP: device does not support native PiP");
+            return false;
+        }
+        try {
+            final PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder();
+            if (aspectRatio != null) {
+                builder.setAspectRatio(aspectRatio);
+            }
+            final boolean entered = enterPictureInPictureMode(builder.build());
+            Log.d(TAG, "enterNativePiP: entered=" + entered + ", aspectRatio=" + aspectRatio);
+            if (entered) {
+                nativePipRequested = true;
+                BottomSheetBehavior.from(mainBinding.fragmentPlayerHolder)
+                        .setState(BottomSheetBehavior.STATE_EXPANDED);
+            }
+            return entered;
+        } catch (final Exception e) {
+            Log.e(TAG, "enterNativePiP: failed to enter native PiP", e);
+            return false;
+        }
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        // dPlayer: Home / app switch enters native PiP when the minimize setting is Popup/PiP.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && PlayerHelper.getMinimizeOnExitAction(this)
+                        == PlayerHelper.MinimizeMode.MINIMIZE_ON_EXIT_MODE_POPUP) {
+            final Fragment fragment = getSupportFragmentManager()
+                    .findFragmentById(R.id.fragment_player_holder);
+            if (fragment instanceof VideoDetailFragment) {
+                final Player player = ((VideoDetailFragment) fragment).getPlayer();
+                if (player != null && player.isPlaying()) {
+                    Log.d(TAG, "onUserLeaveHint: requesting native PiP");
+                    enterNativePiP(player.getVideoAspectRatio());
+                }
+            }
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(final boolean isInPictureInPictureMode,
+                                              @NonNull final Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        nativePipRequested = isInPictureInPictureMode;
+        Log.d(TAG, "onPictureInPictureModeChanged: " + isInPictureInPictureMode);
+
+        if (mainBinding != null) {
+            final int chromeVisibility = isInPictureInPictureMode ? View.GONE : View.VISIBLE;
+            mainBinding.toolbarLayout.getRoot().setVisibility(chromeVisibility);
+            mainBinding.fragmentHolder.setVisibility(chromeVisibility);
+        }
+        final Fragment fragment = getSupportFragmentManager()
+                .findFragmentById(R.id.fragment_player_holder);
+        if (fragment instanceof VideoDetailFragment) {
+            ((VideoDetailFragment) fragment).setPictureInPictureUi(isInPictureInPictureMode);
+        }
     }
 
     @Override

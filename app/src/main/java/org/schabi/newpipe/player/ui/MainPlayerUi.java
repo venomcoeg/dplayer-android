@@ -47,6 +47,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.google.android.exoplayer2.ui.SubtitleView;
 import com.google.android.exoplayer2.video.VideoSize;
 
+import org.schabi.newpipe.MainActivity;
 import org.schabi.newpipe.R;
 import org.schabi.newpipe.databinding.PlayerBinding;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
@@ -395,6 +396,15 @@ public final class MainPlayerUi extends VideoPlayerUi implements View.OnLayoutCh
      */
     private void onFragmentStopped() {
         if (player.isPlaying() || player.isLoading()) {
+            // Native Android PiP keeps the main player running; do not switch to popup/background.
+            final boolean nativePipActive = getParentActivity()
+                    .map(activity -> activity instanceof MainActivity
+                            && ((MainActivity) activity).isNativePipRequested())
+                    .orElse(false);
+            if (nativePipActive) {
+                Log.d(TAG, "onFragmentStopped: native PiP active, keeping video playback");
+                return;
+            }
             switch (getMinimizeOnExitAction(context)) {
                 case MINIMIZE_ON_EXIT_MODE_BACKGROUND:
                     player.useVideoAndSubtitles(false);

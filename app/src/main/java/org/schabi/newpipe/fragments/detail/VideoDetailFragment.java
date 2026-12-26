@@ -37,6 +37,7 @@ import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
@@ -64,6 +65,7 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.tabs.TabLayout;
 
 import org.schabi.newpipe.App;
+import org.schabi.newpipe.MainActivity;
 import org.schabi.newpipe.R;
 import org.schabi.newpipe.database.stream.model.StreamEntity;
 import org.schabi.newpipe.databinding.FragmentVideoDetailBinding;
@@ -121,9 +123,11 @@ import org.schabi.newpipe.util.external_communication.ShareUtils;
 import org.schabi.newpipe.util.image.CoilHelper;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
@@ -232,6 +236,7 @@ public final class VideoDetailFragment
     private PlayerService playerService;
     private Player player;
     private final PlayerHolder playerHolder = PlayerHolder.getInstance();
+    private final Map<View, ViewGroup.LayoutParams> originalPipLayoutParams = new HashMap<>();
 
     /*//////////////////////////////////////////////////////////////////////////
     // Service management
@@ -708,18 +713,24 @@ public final class VideoDetailFragment
         }
 
         // If we are in fullscreen mode just exit from it via first back press, keeping playback
-        // running so the next back press can move the video directly to Popup Player (PiP).
+        // running so the next back press can enter native PiP.
         if (isFullscreen()) {
             restoreDefaultOrientation();
             setAutoPlay(false);
             return true;
         }
 
-        // dPlayer: back while playing in normal/portrait mode switches straight to Popup Player
-        // (PiP) instead of closing or minimizing the player.
+        // dPlayer: back while playing in normal/portrait mode enters native Android PiP.
         if (isPlayerAvailable() && player.isPlaying() && activity != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    && activity instanceof MainActivity
+                    && ((MainActivity) activity).enterNativePiP(
+                            player.getVideoAspectRatio())) {
+                return true;
+            }
+            // Fallback on pre-O devices or when native PiP is unavailable.
             if (Settings.canDrawOverlays(activity)) {
-                Log.d(TAG, "onBackPressed: switching to POPUP player (PiP)");
+                Log.d(TAG, "onBackPressed: falling back to overlay Popup player");
                 player.setRecovery();
                 NavigationHelper.playOnPopupPlayer(activity, player.getPlayQueue(), true);
                 return true;
@@ -749,6 +760,61 @@ public final class VideoDetailFragment
         setupFromHistoryItem(Objects.requireNonNull(stack.peek()));
 
         return true;
+    }
+
+    @Nullable
+    public Player getPlayer() {
+        return player;
+    }
+
+    /**
+     * Shows only the video surface while in Android's native Picture-in-Picture window,
+     * and restores the normal detail UI when leaving it.
+     */
+    public void setPictureInPictureUi(final boolean inPictureInPictureMode) {
+        if (binding == null) {
+            return;
+        }
+        final int chromeVisibility = inPictureInPictureMode ? View.GONE : View.VISIBLE;
+        binding.detailContentRootLayout.setVisibility(chromeVisibility);
+        binding.viewPager.setVisibility(chromeVisibility);
+        binding.tabLayout.setVisibility(chromeVisibility);
+        binding.overlayLayout.setVisibility(chromeVisibility);
+
+        final View thumbnailRoot = binding.detailThumbnailRootLayout;
+        final ViewParent parent = thumbnailRoot.getParent();
+        if (inPictureInPictureMode) {
+            savePipLayoutParams(binding.appBarLayout);
+            savePipLayoutParams(thumbnailRoot);
+            if (parent instanceof View) {
+                savePipLayoutParams((View) parent);
+            }
+            setHeightMatchParent(binding.appBarLayout);
+            setHeightMatchParent(thumbnailRoot);
+            if (parent instanceof View) {
+                setHeightMatchParent((View) parent);
+            }
+        } else {
+            for (final Map.Entry<View, ViewGroup.LayoutParams> entry
+                    : originalPipLayoutParams.entrySet()) {
+                entry.getKey().setLayoutParams(entry.getValue());
+            }
+            originalPipLayoutParams.clear();
+        }
+    }
+
+    private void savePipLayoutParams(@NonNull final View view) {
+        if (!originalPipLayoutParams.containsKey(view) && view.getLayoutParams() != null) {
+            originalPipLayoutParams.put(view, view.getLayoutParams());
+        }
+    }
+
+    private void setHeightMatchParent(@NonNull final View view) {
+        final ViewGroup.LayoutParams params = view.getLayoutParams();
+        if (params != null) {
+            params.height = ViewGroup.LayoutParams.MATCH_PARENT;
+            view.setLayoutParams(params);
+        }
     }
 
     private void setupFromHistoryItem(final StackItem item) {
